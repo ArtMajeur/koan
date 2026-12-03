@@ -4,7 +4,7 @@ title: "Matrix Setup Guide"
 description: "Setup guide for using a Matrix homeserver as Kōan's messaging provider via the Client-Server HTTP API."
 tags: [messaging]
 created: 2026-05-28
-updated: 2026-05-28
+updated: 2026-12-03
 ---
 
 # Matrix Setup Guide
@@ -104,6 +104,12 @@ You should see in the logs:
 ## How it works
 
 - **Sending**: `PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}` with `msgtype: m.text`. Long messages are chunked to 4000 characters per event.
+- **Formatting**: Kōan writes outbound messages in a small Markdown subset. When a chunk holds Markdown, Kōan sends it as HTML in `formatted_body` with `format: org.matrix.custom.html`:
+  - `**bold**` → `<b>`, `[label](https://…)` → `<a href>`, `` `code` `` → `<code>`, fenced blocks → `<pre>`
+  - `## Heading` → a bold line; list lines stay as text lines
+  - line breaks outside code → `<br>`
+
+  The `body` carries a plain-text copy for clients that do not render HTML: markers removed, links written as `label (url)`. A chunk without Markdown goes out as `body` only. Kōan converts only paired markers, so `__init__.py`, `__main__` and `**kwargs` arrive as written. Each chunk is converted on its own, so a code block split across two events shows its fence characters.
 - **Receiving**: Long-polls `GET /_matrix/client/v3/sync` with a 30-second timeout. The first sync discards historical events and records the `next_batch` cursor; subsequent syncs return only new events.
 - **Filtering**: Only `m.room.message` events with `msgtype: m.text` are surfaced. Messages sent by the bot's own user ID are ignored so it doesn't reply to itself.
 

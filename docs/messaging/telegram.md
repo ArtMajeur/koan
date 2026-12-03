@@ -4,7 +4,7 @@ title: "Telegram Setup Guide"
 description: "Step-by-step guide to configuring Kōan with Telegram (bot creation, chat ID, env vars), including group-chat privacy-mode setup and troubleshooting."
 tags: [messaging]
 created: 2026-05-28
-updated: 2026-08-31
+updated: 2026-12-03
 ---
 
 # Telegram Setup Guide
@@ -190,6 +190,33 @@ meant for it:
   (`-5`, `-v`) is not affected. This applies to Slack too, since both providers
   share the same bridge loop, and to your primary 1:1 chat — a `-- aside` typed
   in a direct message is dropped the same way.
+
+## How Kōan formats messages
+
+Kōan writes outbound messages in a small Markdown subset. Telegram does not
+render Markdown, so Kōan converts the subset to Telegram's HTML parse mode:
+
+| Markdown | Telegram shows |
+|---|---|
+| `**bold**` | bold text (`<b>`) |
+| `[label](https://…)` | a link named *label* (`<a href>`) |
+| `` `code` `` | inline monospace (`<code>`) |
+| fenced code block | a monospace block (`<pre>`) |
+| `## Heading` | a bold line |
+| `- item`, `1. item` | the same text lines (Telegram has no list element) |
+
+- A message with none of these goes out as plain text, unchanged.
+- Kōan converts only paired markers. `__init__.py`, `__main__`, `**kwargs`
+  and `x**2` arrive as written.
+- Kōan splits a long message at line breaks, so a split never cuts a tag in
+  half. A code block larger than one message splits at its own line breaks,
+  and each part stays a valid code block.
+- If Telegram rejects a chunk's HTML (HTTP 400), Kōan sends that chunk again
+  once as plain text, so the message still arrives. Links then read
+  `label (url)`. The log line `HTML rejected …; resending the chunk as plain
+  text` records this.
+- Chat replies, and outbox messages sent while a mission runs, are cut at
+  2,000 characters. A cut inside a code block closes the block.
 
 ## Architecture Notes
 

@@ -4,7 +4,7 @@ title: "Daemon Runtime"
 description: "Describes how the Koan daemon is assembled: startup/process management, the bridge's chat/bg worker lanes, the agent loop's modular pieces, runtime modes, parallel sessions, and the bounded-memory model for CLI stdout capture."
 tags: [architecture]
 created: 2026-05-28
-updated: 2026-09-30
+updated: 2026-12-03
 ---
 
 # Daemon Runtime
@@ -107,6 +107,13 @@ in-process measures keep chat responsive without adding a third process:
   authoritative `.koan-active` provider-liveness signal, #2086 — never the
   free-form `.koan-status` string). Polished AI formatting resumes as soon as no
   mission is executing; the check fail-opens on an absent/corrupt signal.
+- **Outbound text stays Markdown.** Neither formatting path removes Markdown:
+  the AI formatter writes a small subset (bold, lists, links, inline and fenced
+  code), and `fallback_format()` only trims and truncates. Each messaging
+  provider renders the Markdown for its platform: Slack and Discord pass it
+  through, Telegram and Matrix convert it to HTML
+  (`app/messaging/markdown_html.py`). See `specs/components/bridge.md`,
+  "Outbound text is Markdown; each provider renders it".
 
 ## Agent Loop
 

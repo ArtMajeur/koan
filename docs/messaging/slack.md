@@ -198,6 +198,9 @@ You should see in the logs:
 
 - Kōan posts each message as a Block Kit `markdown` block. Standard Markdown
   renders: `**bold**`, headings, tables, and links such as `[#123](url)`.
+- Kōan keeps Markdown all the way to Slack. The message formatter writes a
+  small subset (bold, lists, links, inline and fenced code). Raw mission
+  output keeps its own headings and tables.
 - Kōan first adds the blank lines that Markdown needs. Agent output is written
   with single newlines, which Markdown would merge into one paragraph. Lists,
   tables and quotes stay tight. Fenced code is not changed.
