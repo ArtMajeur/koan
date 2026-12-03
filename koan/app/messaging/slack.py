@@ -21,7 +21,7 @@ from typing import List, Optional
 
 from app.messaging.base import DEFAULT_MAX_MESSAGE_SIZE, Message, MessagingProvider, Update
 from app.messaging import register_provider
-from app.messaging.markdown_layout import lay_out_markdown
+from app.messaging.markdown_layout import lay_out_markdown, split_markdown
 
 
 # Rate limit: Slack allows ~1 msg/sec for chat.postMessage
@@ -175,12 +175,11 @@ class SlackProvider(MessagingProvider):
             with self._state_lock:
                 thread_ts = self._thread_by_token.get(reply_to_message_id, "")
 
-        # Lay out blank lines before chunking, not after: a chunk boundary must
-        # not land between a heading and the body it introduces, and the size
-        # accounting has to reflect the text actually sent. Missions author
-        # output for a plain-text file, where every newline breaks; Markdown
-        # treats a lone newline as a soft wrap and would render that as one
-        # dense paragraph. See app/messaging/markdown_layout.py.
+        # Lay out before chunking, so the size accounting covers the text
+        # actually sent. Missions author output for a plain-text file: the
+        # layout adds the blank lines Markdown needs between two kinds of
+        # block, and keeps indentation that Slack would drop. See
+        # app/messaging/markdown_layout.py.
         laid_out = lay_out_markdown(text)
 
         ok = True
@@ -223,6 +222,14 @@ class SlackProvider(MessagingProvider):
                 if error:
                     ok = False
         return ok
+
+    def chunk_message(self, text: str, max_size: int = MAX_MESSAGE_SIZE) -> List[str]:
+        """Split at line ends, and close and reopen a code fence across chunks.
+
+        Each chunk is its own message, which Slack parses on its own. A cut
+        inside a code fence would render the rest of the code as text.
+        """
+        return split_markdown(text, max_size)
 
     def poll_updates(self, offset: Optional[int] = None) -> List[Update]:
         """Return buffered updates from Socket Mode.

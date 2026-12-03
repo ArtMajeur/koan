@@ -87,7 +87,7 @@ class TestSendMessage:
         )
 
     def test_multiline_text_is_laid_out_before_sending(self, provider):
-        """Markdown collapses lone newlines, so the send path must add the air."""
+        """A list glued to the line above needs a blank line to render as a list."""
         provider._web_client.chat_postMessage.return_value = {"ok": True}
         assert provider.send_message("ACT TODAY\n- merge #463") is True
         sent = provider._web_client.chat_postMessage.call_args.kwargs
@@ -113,6 +113,20 @@ class TestSendMessage:
         assert "".join(blocks) == text.rstrip()
         assert all(len(b) <= 12000 for b in blocks)
         assert all(c.kwargs["text"] == c.kwargs["blocks"][0]["text"] for c in calls)
+
+    def test_long_message_splits_at_line_ends_and_keeps_code_fenced(self, provider):
+        """Each chunk is its own message: a cut fence would render code as prose."""
+        provider._web_client.chat_postMessage.return_value = {"ok": True}
+        text = "Intro.\n```\n" + "x = 1\n" * 1000 + "```\nOutro."
+        with patch("app.messaging.slack.time.sleep"):
+            assert provider.send_message(text) is True
+        calls = provider._web_client.chat_postMessage.call_args_list
+        blocks = [c.kwargs["blocks"][0]["text"] for c in calls]
+        assert len(blocks) > 1
+        assert all(len(b) <= 4000 for b in blocks)
+        assert all(b.count("```") % 2 == 0 for b in blocks)
+        assert all(not b.startswith("x = 1") for b in blocks)
+        assert sum(b.count("x = 1") for b in blocks) == 1000
 
     @pytest.mark.parametrize("code", ["invalid_blocks", "invalid_blocks_format"])
     def test_rejected_block_is_retried_as_plain_text(self, provider, code):

@@ -1,12 +1,19 @@
-"""Tests for blank-line layout of Slack-bound Markdown."""
+"""Tests for the layout and splitting of Slack-bound Markdown."""
 
-from app.messaging.markdown_layout import lay_out_markdown
+import pytest
+
+from app.messaging.markdown_layout import lay_out_markdown, split_markdown
+
+NBSP = "\u00a0"
 
 
-def test_consecutive_prose_lines_become_paragraphs():
-    """The core fix: single newlines collapse in Markdown, so prose needs air."""
-    out = lay_out_markdown("First sentence.\nSecond sentence.")
-    assert out == "First sentence.\n\nSecond sentence."
+def test_consecutive_prose_lines_stay_tight():
+    """Slack keeps a single newline as a line break (live test, 2026-12-03).
+
+    A blank line between two prose lines would only add a gap.
+    """
+    src = "First sentence.\nSecond sentence."
+    assert lay_out_markdown(src) == src
 
 
 def test_list_runs_stay_tight():
@@ -22,6 +29,7 @@ def test_blank_line_inserted_between_prose_and_list():
 
 
 def test_prose_after_list_is_separated():
+    """Without the blank line, the prose line would join the last list item."""
     out = lay_out_markdown("- one\n- two\nNo review requested of you.")
     assert out == "- one\n- two\n\nNo review requested of you."
 
@@ -76,7 +84,7 @@ def test_leading_and_trailing_blanks_are_stripped():
 
 
 def test_trailing_whitespace_per_line_is_stripped():
-    assert lay_out_markdown("a   \nb\t") == "a\n\nb"
+    assert lay_out_markdown("a   \nb\t") == "a\nb"
 
 
 def test_transform_is_idempotent():
@@ -116,3 +124,118 @@ def test_real_digest_shape_becomes_readable():
     assert "— 17d\n\nNo review requested" in out
     # list runs themselves stay tight
     assert "merge it.\n- marketplace#408" in out
+
+
+def test_prose_after_quote_is_separated():
+    """Without the blank line, the prose line would join the quote."""
+    assert lay_out_markdown("> note\nafter") == "> note\n\nafter"
+
+
+def test_prose_after_table_is_separated():
+    """Without the blank line, the prose line would become a table row."""
+    src = "| a |\n|---|\n| 1 |\nafter"
+    assert lay_out_markdown(src) == "| a |\n|---|\n| 1 |\n\nafter"
+
+
+def test_status_tree_keeps_its_lines_and_indentation():
+    """Slack drops leading spaces, so /status would lose its tree shape.
+
+    Non-breaking spaces survive (live test, 2026-12-03).
+    """
+    src = "◎ Missions\n  koan\n    ▶ In progress: 1\n      fix the login bug"
+    assert lay_out_markdown(src) == (
+        f"◎ Missions\n{NBSP * 2}koan\n{NBSP * 4}▶ In progress: 1\n"
+        f"{NBSP * 6}fix the login bug"
+    )
+
+
+def test_four_space_indent_after_blank_line_does_not_become_code():
+    """Four leading spaces after a blank line would start a code block."""
+    assert lay_out_markdown("a\n\n    b") == f"a\n\n{NBSP * 4}b"
+
+
+def test_leading_tab_counts_as_four_spaces():
+    assert lay_out_markdown("a\n\tb") == f"a\n{NBSP * 4}b"
+
+
+def test_nested_list_indentation_is_kept():
+    """List nesting depends on the leading spaces, so they stay spaces."""
+    src = "- parent\n  - child"
+    assert lay_out_markdown(src) == src
+
+
+def test_fence_marker_inside_a_longer_fence_is_code():
+    """A shorter or different fence inside a code block does not close it."""
+    src = "````\n```\n  inner\n````\nafter"
+    assert lay_out_markdown(src) == "````\n```\n  inner\n````\n\nafter"
+
+
+def test_layout_with_indentation_is_idempotent():
+    src = "◎ Missions\n  koan\n- a\n  b\n> q\nend"
+    once = lay_out_markdown(src)
+    assert lay_out_markdown(once) == once
+
+
+# split_markdown: one chunk per Slack message, each parsed on its own.
+
+
+def test_short_text_is_one_chunk():
+    assert split_markdown("hello", 10) == ["hello"]
+
+
+def test_split_falls_on_line_ends():
+    lines = [f"line {i:03d}" for i in range(100)]
+    text = "\n".join(lines)
+    chunks = split_markdown(text, 100)
+    assert len(chunks) > 1
+    assert all(len(c) <= 100 for c in chunks)
+    assert all(set(c.split("\n")) <= set(lines) for c in chunks)
+    assert "\n".join(chunks) == text
+
+
+def test_code_fence_is_closed_and_reopened_across_chunks():
+    """A split fence breaks rendering in Slack (live test, 2026-12-03)."""
+    text = "Intro.\n\n```python\n" + "x = 1\n" * 50 + "```\n\nOutro."
+    chunks = split_markdown(text, 100)
+    assert len(chunks) > 2
+    assert all(len(c) <= 100 for c in chunks)
+    for chunk in chunks:
+        fences = [ln for ln in chunk.split("\n") if ln.startswith("```")]
+        assert len(fences) % 2 == 0, chunk
+    assert all(c.startswith("```python\n") for c in chunks[1:-1])
+    assert chunks[-1].endswith("```\n\nOutro.")
+    assert sum(c.count("x = 1") for c in chunks) == 50
+
+
+def test_tilde_and_longer_fences_close_with_their_own_marker():
+    text = "~~~~\n" + "z\n" * 80 + "~~~~"
+    chunks = split_markdown(text, 60)
+    assert len(chunks) > 1
+    assert all(c.startswith("~~~~\n") and c.endswith("\n~~~~") for c in chunks)
+
+
+def test_blank_lines_at_a_split_are_dropped():
+    text = "a" * 60 + "\n\n" + "b" * 60
+    assert split_markdown(text, 100) == ["a" * 60, "b" * 60]
+
+
+def test_line_longer_than_a_chunk_is_cut_inside_the_line():
+    text = "x" * 250
+    chunks = split_markdown(text, 100)
+    assert all(len(c) <= 100 for c in chunks)
+    assert "".join(chunks) == text
+
+
+def test_long_line_inside_a_fence_is_cut_and_stays_fenced():
+    text = "```\n" + "y" * 250 + "\n```"
+    chunks = split_markdown(text, 100)
+    assert len(chunks) > 2
+    assert all(len(c) <= 100 for c in chunks)
+    assert all(c.startswith("```\n") and c.endswith("\n```") for c in chunks)
+    body = "".join(c[len("```\n"):-len("\n```")] for c in chunks)
+    assert body == "y" * 250
+
+
+def test_split_rejects_a_non_positive_size():
+    with pytest.raises(ValueError):
+        split_markdown("text", 0)
