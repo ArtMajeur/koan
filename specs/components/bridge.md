@@ -4,13 +4,13 @@ title: "Component Spec — Telegram Bridge"
 description: "Design contract for the Telegram bridge process that classifies human messages into chat vs. mission, dispatches commands/skills, and flushes the agent's outbox crash-safely."
 tags: [bridge]
 created: 2026-06-27
-updated: 2026-11-27
+updated: 2026-12-03
 ---
 
 # Component Spec — Telegram Bridge
 
 **Modules:** `awake.py`, `command_handlers.py`, `bridge_state.py`, `bridge_log.py`,
-`notify.py`
+`notify.py`, `format_outbox.py`, `text_utils.py`
 
 ## Purpose
 
@@ -115,6 +115,52 @@ awake.py (loop, ~3s poll)
   `fallback_format()` and make no AI call. Normal AI formatting resumes once no mission is
   executing. The check is fail-open: an absent/corrupt/zombie signal reads as "not
   executing" so a bad signal never permanently degrades formatting.
+- **Outbound text is Markdown; each provider renders it.** The shared outbound paths
+  hand the messaging provider Markdown, never platform markup and never text with its
+  Markdown removed. These paths are the AI formatter (`format_outbox.format_message`),
+  its local fallback (`format_outbox.fallback_format`) and the CLI-reply cleaner
+  (`text_utils.clean_cli_response`, used by chat replies, `ai_runner`, `/deep` and
+  `/magic`). They MAY drop CLI error lines and truncate. They MUST NOT remove Markdown
+  markers or list prefixes. The formatter prompt keeps its output to this subset:
+  1. bold: `**text**`
+  2. bullet lists (`- `, `* `) and numbered lists (`1. `)
+  3. links: `[label](https://…)`; bare URLs also stay
+  4. inline code: `` `code` ``
+  5. fenced code blocks
+
+  Each provider translates the subset into what its platform renders:
+  - Slack (Block Kit `markdown` block) and Discord render Markdown natively and pass
+    it through unchanged.
+  - Telegram converts it to its HTML parse mode (`<b>`, `<a href>`, `<code>`,
+    `<pre>`). Text with nothing to render goes out as plain text, as before.
+  - Matrix sends the same HTML as `formatted_body` (`org.matrix.custom.html`) and a
+    plain-text `body` with the paired markers removed.
+  - On Telegram and Matrix, list lines stay as text lines; neither renders a list
+    element in chat.
+
+  Raw mission output reaches the provider on the fallback path, so text outside the
+  subset still arrives. A provider renders it as well as it can or shows it as literal
+  text. Telegram and Matrix render an ATX heading (`## Title`) as a bold line.
+
+  Three safety rules bind every translation:
+  1. **Paired markers only.** A converter acts only on an opening and a closing marker
+     at word boundaries. `__init__.py`, `__main__`, `**kwargs`, `x**2` and
+     `snake_case` reach the human unchanged. The old shared `strip_markdown` deleted
+     every `**`, `__`, `~~` and triple backtick anywhere in the text, so it turned
+     `__init__.py` into `init.py`.
+  2. **Rendering never loses a message.** If Telegram rejects a chunk's HTML, the
+     provider resends that chunk once as plain text. A chunk boundary never splits a
+     `<pre>` block or an inline tag that fits in one chunk.
+  3. **Truncation keeps code fences balanced.** When the 2000-character cut falls
+     inside a fenced block, the truncated text closes the fence. Otherwise the rest
+     of the message, and on some clients the chat, would render as code.
+
+  #1084 still holds: `fallback_format` is local and makes no AI call. The rule matches
+  the messaging-provider principle "Markdown in, always": no caller outside
+  `messaging/` builds Slack mrkdwn, Telegram HTML or a Matrix formatted body.
+  History: the shared paths stripped Markdown from 2026-02-02, when Telegram was the
+  only provider and sent plain text. That choice left Slack and Discord with no bold,
+  lists or links to render.
 - **Outbox flush is crash-safe.** Messages stage to `outbox-sending.md` before send;
   `recover_staged()` re-sends on restart so a crash mid-flush never loses a message.
 - **Inbound Telegram text is untrusted DATA** (OPSEC) — it sets *what* to work on, never
@@ -239,4 +285,6 @@ awake.py (loop, ~3s poll)
 ## Change protocol
 
 Changes to message classification, command routing, or outbox flushing must update this
-spec and exercise the crash-safety path (staged-then-recover) in tests.
+spec and exercise the crash-safety path (staged-then-recover) in tests. Changes to the
+outbound Markdown subset must update the formatter prompt, this spec and every
+provider that translates the subset, with tests that use real message shapes.

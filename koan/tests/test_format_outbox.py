@@ -48,29 +48,40 @@ class TestLoadHumanPrefs:
 
 
 class TestFallbackFormat:
-    def test_removes_markdown_headers(self):
-        assert fallback_format("## Title\nContent") == "Title\nContent"
+    """The mission-time path (#1084): local, no AI call, Markdown kept."""
 
-    def test_removes_code_fences(self):
-        assert fallback_format("```python\ncode\n```") == "python\ncode"
+    def test_keeps_markdown_for_the_provider(self):
+        text = "## Title\n**bold** and `code`\n```python\nprint(1)\n```"
+        assert fallback_format(text) == text
 
-    def test_removes_bold_and_underline(self):
-        assert fallback_format("**bold** and __underline__") == "bold and underline"
+    def test_keeps_list_markers(self):
+        text = "- item one\n* item two\n1. step one\n> quoted"
+        assert fallback_format(text) == text
 
-    def test_removes_strikethrough(self):
-        assert fallback_format("~~deleted~~") == "deleted"
+    def test_identifiers_survive(self):
+        text = "Fixed __init__.py, __main__ and run(**kwargs); ~~old~~ kept"
+        assert fallback_format(text) == text
 
-    def test_removes_list_markers(self):
-        result = fallback_format("- item one\n* item two\n> quoted")
-        assert "- " not in result
-        assert "* " not in result
-        assert "> " not in result
+    def test_real_mission_result_unchanged(self):
+        text = (
+            "🏁 [my-toolkit] Mission done: tighten the outbox\n"
+            "**Changes**\n"
+            "- `format_outbox.py`: keep Markdown\n"
+            "- PR: [#26](https://github.com/owner/repo/pull/26)"
+        )
+        assert fallback_format(text) == text
 
     def test_truncates_long_content(self):
         long_text = "a" * 2500
         result = fallback_format(long_text)
         assert len(result) == 2000  # 1997 + "..."
         assert result.endswith("...")
+
+    def test_truncation_closes_open_code_fence(self):
+        text = "Output:\n```\n" + "row\n" * 800 + "```"
+        result = fallback_format(text)
+        assert len(result) <= 2000
+        assert result.count("```") == 2
 
     def test_strips_whitespace(self):
         assert fallback_format("  hello  ") == "hello"
@@ -90,15 +101,16 @@ class TestFormatForTelegram:
         mock_run.assert_called_once()
 
     @patch("app.cli_exec.run_cli")
-    def test_strips_markdown_from_claude_output(self, mock_run):
-        mock_run.return_value = MagicMock(
-            returncode=0, stdout="**bold** and ```code``` and __under__ and ~~strike~~", stderr=""
+    def test_keeps_markdown_from_claude_output(self, mock_run):
+        formatted = (
+            "**Merged** the outbox fix.\n"
+            "- `__init__.py` untouched\n"
+            "- see [PR #26](https://github.com/owner/repo/pull/26)"
         )
-        result = format_message("raw", "soul", "")
-        assert "**" not in result
-        assert "```" not in result
-        assert "__" not in result
-        assert "~~" not in result
+        mock_run.return_value = MagicMock(
+            returncode=0, stdout=formatted + "\n", stderr=""
+        )
+        assert format_message("raw", "soul", "") == formatted
 
     @patch("app.cli_exec.run_cli")
     def test_fallback_on_nonzero_returncode(self, mock_run):
@@ -106,9 +118,8 @@ class TestFormatForTelegram:
             returncode=1, stdout="", stderr="error"
         )
         result = format_message("## Raw content", "soul", "")
-        # Should use fallback (removes #)
-        assert "#" not in result
-        assert "Raw content" in result
+        # Fallback path keeps the Markdown for the provider to render
+        assert result == "## Raw content"
 
     @patch("app.cli_exec.run_cli")
     def test_fallback_on_empty_stdout(self, mock_run):

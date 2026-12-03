@@ -3,81 +3,40 @@
 from unittest.mock import patch
 import pytest
 from app.text_utils import (
-    strip_markdown, clean_cli_response, DEFAULT_MAX_LENGTH,
+    clean_cli_response, truncate_markdown, DEFAULT_MAX_LENGTH,
     expand_github_refs, extract_project_from_message,
     expand_github_refs_auto, _resolve_project_for_refs,
     separate_url_trailing_punctuation,
 )
 
 
-class TestStripMarkdown:
-    """Tests for strip_markdown()."""
+class TestTruncateMarkdown:
+    """Tests for truncate_markdown() — length cap that keeps code fences balanced."""
 
-    def test_plain_text_unchanged(self):
-        assert strip_markdown("Hello world") == "Hello world"
+    def test_short_text_unchanged(self):
+        assert truncate_markdown("**Done**", 100) == "**Done**"
 
-    def test_empty_string(self):
-        assert strip_markdown("") == ""
+    def test_exact_limit_unchanged(self):
+        assert truncate_markdown("x" * 50, 50) == "x" * 50
 
-    def test_strips_bold(self):
-        assert strip_markdown("This is **bold** text") == "This is bold text"
+    def test_long_prose_cut_with_ellipsis(self):
+        result = truncate_markdown("word " * 100, 50)
+        assert len(result) == 50
+        assert result.endswith("...")
 
-    def test_strips_underline(self):
-        assert strip_markdown("This is __underlined__") == "This is underlined"
+    def test_cut_inside_code_block_closes_the_fence(self):
+        text = "Log:\n```\n" + "line\n" * 100 + "```\nAfter"
+        result = truncate_markdown(text, 60)
+        assert len(result) <= 60
+        assert result.count("```") == 2
+        assert result.endswith("...\n```")
 
-    def test_strips_strikethrough(self):
-        assert strip_markdown("This is ~~deleted~~") == "This is deleted"
-
-    def test_strips_code_fences(self):
-        text = "```python\nprint('hello')\n```"
-        assert strip_markdown(text) == "python\nprint('hello')\n"
-
-    def test_strips_inline_code_fence(self):
-        assert strip_markdown("Use ```code``` here") == "Use code here"
-
-    def test_strips_heading_h1(self):
-        assert strip_markdown("# Title") == "Title"
-
-    def test_strips_heading_h2(self):
-        assert strip_markdown("## Section") == "Section"
-
-    def test_strips_heading_h3(self):
-        assert strip_markdown("### Subsection") == "Subsection"
-
-    def test_strips_heading_h6(self):
-        assert strip_markdown("###### Deep heading") == "Deep heading"
-
-    def test_hash_without_space_preserved(self):
-        """A # without trailing space is NOT a heading."""
-        assert strip_markdown("#hashtag") == "#hashtag"
-
-    def test_multiline_headings(self):
-        text = "# Title\n\n## Section\n\nSome text\n\n### Sub"
-        expected = "Title\n\nSection\n\nSome text\n\nSub"
-        assert strip_markdown(text) == expected
-
-    def test_combined_formatting(self):
-        text = "## **Bold heading**\n\nSome ~~deleted~~ and __underlined__ text"
-        expected = "Bold heading\n\nSome deleted and underlined text"
-        assert strip_markdown(text) == expected
-
-    def test_nested_bold_in_code_fence(self):
-        text = "```\n**not bold inside fence**\n```"
-        result = strip_markdown(text)
-        assert "**" not in result
-        assert "```" not in result
-        assert "not bold inside fence" in result
-
-    def test_whitespace_only(self):
-        assert strip_markdown("   \n  \n  ") == "   \n  \n  "
-
-    def test_no_heading_mid_line(self):
-        """Heading markers only stripped at line start."""
-        assert strip_markdown("This is not ## a heading") == "This is not ## a heading"
-
-    def test_multiple_bold_pairs(self):
-        text = "**first** and **second** bold"
-        assert strip_markdown(text) == "first and second bold"
+    def test_cut_after_closed_block_adds_no_fence(self):
+        text = "```\ncode\n```\n" + "tail " * 50
+        result = truncate_markdown(text, 60)
+        assert len(result) == 60
+        assert result.count("```") == 2
+        assert result.endswith("...")
 
 
 class TestSeparateUrlTrailingPunctuation:
@@ -146,14 +105,19 @@ class TestCleanCliResponse:
         text = "error: MAX TURNS reached in conversation\nOK"
         assert clean_cli_response(text) == "OK"
 
-    def test_strips_markdown(self):
-        text = "## Title\n\n**Bold** and ```code```"
+    def test_keeps_markdown_for_the_provider(self):
+        text = "## Title\n\n**Bold** and `code`\n- item\n```\nx = 1\n```"
+        assert clean_cli_response(text) == text
+
+    def test_identifiers_survive(self):
+        text = "Edit __init__.py, then call run(**kwargs) and __main__"
+        assert clean_cli_response(text) == text
+
+    def test_truncation_closes_open_code_fence(self):
+        text = "Here:\n```\n" + "print('x')\n" * 400 + "```"
         result = clean_cli_response(text)
-        assert "##" not in result
-        assert "**" not in result
-        assert "```" not in result
-        assert "Title" in result
-        assert "Bold" in result
+        assert len(result) <= DEFAULT_MAX_LENGTH
+        assert result.count("```") == 2
 
     def test_truncates_at_default_limit(self):
         text = "x" * 3000
@@ -197,22 +161,22 @@ class TestCleanCliResponse:
         assert "Done" in result
 
     def test_full_pipeline(self):
-        """Tests the complete cleaning pipeline: error strip + markdown strip + truncate."""
+        """Error lines go, Markdown and list markers stay for the provider."""
         text = (
             "Error: max turns reached\n"
             "## Report\n"
             "\n"
             "**Found** 3 issues:\n"
-            "- ~~old~~ new approach\n"
-            "- __underline__ check\n"
+            "- `__init__.py` imports\n"
+            "- run(**kwargs) signature\n"
         )
-        result = clean_cli_response(text)
-        assert "max turns" not in result
-        assert "**" not in result
-        assert "~~" not in result
-        assert "__" not in result
-        assert "Found 3 issues:" in result
-        assert "Report" in result
+        assert clean_cli_response(text) == (
+            "## Report\n"
+            "\n"
+            "**Found** 3 issues:\n"
+            "- `__init__.py` imports\n"
+            "- run(**kwargs) signature"
+        )
 
     def test_multiple_error_lines(self):
         text = "Error: max turns 1\nError: max turns 2\nActual content"

@@ -1,9 +1,11 @@
 """Kōan — Text utilities for messaging delivery.
 
-Shared helpers for cleaning CLI output and stripping markdown formatting
-before sending to messaging providers (Telegram, Slack, etc.).
+Shared helpers for cleaning CLI output before it reaches a messaging
+provider (Telegram, Slack, Discord, Matrix).
 
-These functions ensure consistent text processing across all message paths:
+Outbound text is Markdown: these helpers never remove Markdown. Each
+provider renders it (see specs/components/bridge.md, "Outbound text is
+Markdown; each provider renders it"). They are used by:
 - Chat responses (awake.py)
 - Outbox formatting (format_outbox.py)
 - AI runner responses (ai_runner.py)
@@ -13,35 +15,40 @@ import re
 
 from app.utils import PROJECT_TAG_RE
 
-# Markdown symbols to strip (order matters: longer patterns first)
-_MARKDOWN_SYMBOLS = ("```", "**", "__", "~~")
-
 # CLI error patterns to filter from responses
 _CLI_ERROR_RE = re.compile(r'^Error:.*max turns', re.IGNORECASE)
-
-# Heading markers: # through ######
-_HEADING_RE = re.compile(r'^#{1,6}\s+', re.MULTILINE)
 
 # Default max message length for smartphone readability
 DEFAULT_MAX_LENGTH = 2000
 
+_FENCE = "```"
+_ELLIPSIS = "..."
+_FENCE_CLOSE = "\n" + _FENCE
 
-def strip_markdown(text: str) -> str:
-    """Strip markdown formatting artifacts from text.
 
-    Removes code fences, bold, underline, strikethrough, and heading markers.
-    Designed for plain-text messaging (Telegram, Slack).
+def truncate_markdown(text: str, max_length: int = DEFAULT_MAX_LENGTH) -> str:
+    """Cut text to max_length characters, ending with an ellipsis.
+
+    When the cut falls inside a fenced code block, the result closes the
+    fence. Otherwise the provider would render the rest of the message as
+    code.
 
     Args:
-        text: Raw text potentially containing markdown.
+        text: Markdown text.
+        max_length: Maximum length of the result, closing fence included.
 
     Returns:
-        Text with markdown artifacts removed.
+        ``text`` unchanged if it fits, else a cut copy no longer than
+        ``max_length``.
     """
-    for symbol in _MARKDOWN_SYMBOLS:
-        text = text.replace(symbol, "")
-    text = _HEADING_RE.sub("", text)
-    return text
+    if len(text) <= max_length:
+        return text
+    cut = text[:max_length - len(_ELLIPSIS)]
+    if cut.count(_FENCE) % 2 == 0:
+        return cut + _ELLIPSIS
+    cut = text[:max_length - len(_ELLIPSIS) - len(_FENCE_CLOSE)]
+    suffix = _FENCE_CLOSE if cut.count(_FENCE) % 2 else ""
+    return cut + _ELLIPSIS + suffix
 
 
 def expand_github_refs(text: str, github_url: str) -> str:
@@ -206,20 +213,18 @@ def expand_github_refs_auto(text: str, *hint_texts: str) -> str:
 def clean_cli_response(text: str, max_length: int = DEFAULT_MAX_LENGTH) -> str:
     """Clean Claude CLI output for messaging delivery.
 
-    Strips CLI error artifacts, markdown formatting, and truncates for
-    smartphone reading. Used by chat responses and AI runner output.
+    Drops CLI error artifacts and truncates for smartphone reading. Markdown
+    stays: the messaging provider renders it. Used by chat responses and AI
+    runner output.
 
     Args:
         text: Raw CLI stdout text.
         max_length: Maximum character length (default 2000).
 
     Returns:
-        Cleaned, truncated plain text.
+        Cleaned, truncated Markdown text.
     """
     lines = text.splitlines()
     lines = [line for line in lines if not _CLI_ERROR_RE.match(line)]
     cleaned = "\n".join(lines).strip()
-    cleaned = strip_markdown(cleaned)
-    if len(cleaned) > max_length:
-        cleaned = cleaned[:max_length - 3] + "..."
-    return cleaned.strip()
+    return truncate_markdown(cleaned, max_length).strip()

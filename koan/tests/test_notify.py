@@ -311,6 +311,49 @@ class TestDirectSend:
         assert "1/2" in notice_text
 
     @patch("app.notify.load_dotenv")
+    def test_markdown_rendered_as_telegram_html(self, mock_dotenv, monkeypatch):
+        """The standalone path renders the outbound subset like the provider."""
+        monkeypatch.setenv("KOAN_TELEGRAM_TOKEN", "tok")
+        monkeypatch.setenv("KOAN_TELEGRAM_CHAT_ID", "123")
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"ok": True}
+        with patch("requests.post", return_value=mock_resp) as mock_post:
+            assert _direct_send("**Done**: see `__init__.py`") is True
+        payload = mock_post.call_args[1]["json"]
+        assert payload["parse_mode"] == "HTML"
+        assert payload["text"] == "<b>Done</b>: see <code>__init__.py</code>"
+
+    @patch("app.notify.load_dotenv")
+    def test_identifiers_sent_as_plain_text(self, mock_dotenv, monkeypatch):
+        monkeypatch.setenv("KOAN_TELEGRAM_TOKEN", "tok")
+        monkeypatch.setenv("KOAN_TELEGRAM_CHAT_ID", "123")
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"ok": True}
+        text = "Fixed __main__ and run(**kwargs)"
+        with patch("requests.post", return_value=mock_resp) as mock_post:
+            assert _direct_send(text) is True
+        payload = mock_post.call_args[1]["json"]
+        assert "parse_mode" not in payload
+        assert payload["text"] == text
+
+    @patch("app.notify.load_dotenv")
+    def test_rejected_html_resent_as_plain_text(self, mock_dotenv, monkeypatch):
+        monkeypatch.setenv("KOAN_TELEGRAM_TOKEN", "tok")
+        monkeypatch.setenv("KOAN_TELEGRAM_CHAT_ID", "123")
+        rejected = MagicMock(text="can't parse entities")
+        rejected.json.return_value = {
+            "ok": False, "error_code": 400,
+            "description": "Bad Request: can't parse entities",
+        }
+        accepted = MagicMock()
+        accepted.json.return_value = {"ok": True}
+        with patch("requests.post", side_effect=[rejected, accepted]) as mock_post:
+            assert _direct_send("**Done**") is True
+        retry = mock_post.call_args_list[1][1]["json"]
+        assert "parse_mode" not in retry
+        assert retry["text"] == "Done"
+
+    @patch("app.notify.load_dotenv")
     def test_empty_message_sends_once(self, mock_dotenv, monkeypatch):
         """Empty string still sends a single API call."""
         monkeypatch.setenv("KOAN_TELEGRAM_TOKEN", "tok")

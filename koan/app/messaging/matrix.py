@@ -21,6 +21,7 @@ Environment variables (override config.yaml when set):
 import hashlib
 import itertools
 import os
+import re
 import sys
 import threading
 import time
@@ -31,6 +32,7 @@ import requests
 
 from app.messaging.base import DEFAULT_MAX_MESSAGE_SIZE, Message, MessagingProvider, Update
 from app.messaging import register_provider
+from app.messaging.markdown_html import html_to_plain, markdown_to_html
 
 
 MAX_MESSAGE_SIZE = DEFAULT_MAX_MESSAGE_SIZE
@@ -40,6 +42,38 @@ SYNC_HTTP_TIMEOUT = 35   # leave 5s buffer over SYNC_TIMEOUT_MS
 # is actually delivered. A too-short timeout makes a delivered send look failed,
 # which triggers an outbox requeue + resend → duplicate messages in the room.
 SEND_HTTP_TIMEOUT = 30
+
+_PRE_SPLIT_RE = re.compile(r"(<pre>.*?</pre>)", re.DOTALL)
+
+
+def _message_content(text: str) -> dict:
+    """Build the m.room.message content for one chunk of outbound Markdown.
+
+    Matrix clients render ``formatted_body`` (org.matrix.custom.html) and fall
+    back to ``body``, so Markdown goes out as HTML plus a plain-text body.
+    Text with nothing to render is sent as a plain ``body`` only.
+    """
+    html = markdown_to_html(text)
+    if html is None:
+        return {"msgtype": "m.text", "body": text}
+    return {
+        "msgtype": "m.text",
+        "body": html_to_plain(html),
+        "format": "org.matrix.custom.html",
+        "formatted_body": _newlines_to_br(html),
+    }
+
+
+def _newlines_to_br(html: str) -> str:
+    """Turn line breaks outside ``<pre>`` into ``<br>``.
+
+    HTML collapses a newline into a space, so without this every line of a
+    list would run together. Code blocks keep their newlines.
+    """
+    return "".join(
+        part if part.startswith("<pre>") else part.replace("\n", "<br>")
+        for part in _PRE_SPLIT_RE.split(html)
+    )
 
 
 @register_provider("matrix")
@@ -272,7 +306,7 @@ class MatrixProvider(MessagingProvider):
             f"{self._homeserver}/_matrix/client/v3/rooms/"
             f"{quote(self._room_id, safe='')}/send/m.room.message/{txn_id}"
         )
-        payload = {"msgtype": "m.text", "body": text}
+        payload = _message_content(text)
         headers = {"Authorization": f"Bearer {self._access_token}"}
 
         def _do_put():

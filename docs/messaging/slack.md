@@ -4,7 +4,7 @@ title: "Slack Setup Guide"
 description: "Step-by-step guide to configuring Kōan with Slack (Socket Mode app setup, scopes, env vars) plus Slack-specific behavior like threading, reactions, and the assistant \"thinking\" status."
 tags: [messaging]
 created: 2026-05-28
-updated: 2026-11-26
+updated: 2026-12-03
 ---
 
 # Slack Setup Guide
@@ -192,7 +192,38 @@ You should see in the logs:
 ### Messages not delivered or rate limiting
 
 - Slack limits `chat.postMessage` to ~1 message/second. Kōan handles this automatically with built-in rate limiting.
-- Long messages are chunked to 4000 characters per message.
+- Long messages are split into messages of at most 4000 characters.
+
+### How Kōan formats outbound messages
+
+- Kōan posts each message as a Block Kit `markdown` block. Standard Markdown
+  renders: `**bold**`, headings, tables, and links such as `[#123](url)`.
+- Kōan keeps Markdown all the way to Slack. The message formatter writes a
+  small subset (bold, lists, links, inline and fenced code). Raw mission
+  output keeps its own headings and tables.
+- Slack keeps a single newline as a line break, so Kōan keeps lines as
+  written. It adds a blank line only where two kinds of block meet: around
+  headings, rules and code fences, and between plain lines and a list, table
+  or quote. Without that blank line, a line after a list item or a quote joins
+  it, and a line after a table becomes a table row.
+- Slack drops leading spaces. Kōan turns the leading spaces of plain lines
+  into non-breaking spaces, so indented output such as `/status` keeps its
+  shape. List items keep their spaces, because list nesting depends on them.
+  Fenced code is not changed.
+- The plain `text` field carries the same chunk. Slack uses it for
+  notifications, mobile previews and screen readers.
+- If Slack rejects the block (`invalid_blocks` or `invalid_blocks_format`),
+  Kōan retries the chunk once as plain `text`, so the message still arrives. A
+  log line `retrying without blocks` records this. The retry waits for the
+  rate limit. Kōan does not retry any other error here; the send fails.
+- Kōan splits a long message at line ends, at most 4000 characters per
+  chunk, and sends every chunk. Each chunk stays inside the Block Kit limit of
+  12,000 characters per payload. Slack parses each message on its own, so if a
+  code block crosses a split, Kōan closes it at the end of one message and
+  opens it again at the start of the next. A table that crosses a split loses
+  its header row in the second message, and a single line longer than 4000
+  characters is cut inside the line.
+- Replies to a thread stay in that thread (`thread_ts`).
 
 ## How Kōan behaves in Slack
 

@@ -4,7 +4,7 @@ title: "Discord Messaging Provider"
 description: "Setup guide for using Discord as Kōan's messaging bridge via REST polling instead of the Gateway/WebSocket API."
 tags: [messaging]
 created: 2026-06-01
-updated: 2026-06-01
+updated: 2026-12-03
 ---
 
 # Discord Messaging Provider
@@ -83,6 +83,7 @@ Environment variables take precedence over config.yaml values when both are set.
 - **Polling**: Every ~3 seconds, Kōan calls `GET /channels/{id}/messages?after={last_id}` to fetch new messages
 - **Sending**: Kōan calls `POST /channels/{id}/messages` for each outgoing message
 - **Chunking**: Messages longer than 2000 characters (Discord's limit) are split into sequential chunks
+- **Formatting**: Kōan writes outbound messages in Markdown (bold, lists, links, inline and fenced code). Discord renders Markdown natively, so Kōan posts the text unchanged
 - **Cursor**: The last seen message snowflake ID is stored in memory; on startup, only the current latest message ID is fetched to avoid replaying history
 - **Bot mentions**: `<@BOT_ID>` prefixes are stripped before passing text to the command classifier
 

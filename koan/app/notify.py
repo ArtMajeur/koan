@@ -24,7 +24,7 @@ from typing import Dict, Optional, Tuple
 
 log = logging.getLogger(__name__)
 
-from app.utils import coerce_chat_id, get_telegram_chat_id, load_dotenv
+from app.utils import get_telegram_chat_id, load_dotenv
 
 # Thread-local reply context for group chat threading.
 # Set by the bridge main loop before dispatching a message handler;
@@ -281,15 +281,15 @@ def _direct_send(text: str, reply_to: int = 0) -> bool:
 
     api_base = f"https://api.telegram.org/bot{bot_token}"
 
-    # Auto-detect markdown code blocks and convert to HTML for rendering
+    # Render the outbound Markdown subset as Telegram HTML, as the provider does.
     from app.messaging.base import DEFAULT_MAX_MESSAGE_SIZE
-    parse_mode = None
-    if "```" in text:
-        from app.messaging.telegram import _chunk_html_preserving_pre, _markdown_to_html
-        text = _markdown_to_html(text)
-        parse_mode = "HTML"
-        # <pre>-aware split so a chunk boundary never breaks the HTML parser.
-        chunks = _chunk_html_preserving_pre(text, DEFAULT_MAX_MESSAGE_SIZE)
+    from app.messaging.markdown_html import markdown_to_html
+    html = markdown_to_html(text)
+    parse_mode = "HTML" if html is not None else None
+    if html is not None:
+        from app.messaging.telegram import _chunk_html_preserving_tags
+        # Tag-aware split so a chunk boundary never breaks the HTML parser.
+        chunks = _chunk_html_preserving_tags(html, DEFAULT_MAX_MESSAGE_SIZE)
     else:
         # Same character-based chunking as MessagingProvider.chunk_message().
         chunks = [text[i:i + DEFAULT_MAX_MESSAGE_SIZE] for i in range(0, len(text), DEFAULT_MAX_MESSAGE_SIZE)] if text else [text]
@@ -327,18 +327,9 @@ def _direct_send(text: str, reply_to: int = 0) -> bool:
 def _direct_send_chunk(api_base: str, chat_id: str, chunk: str,
                        parse_mode: str = None, reply_to: int = 0) -> bool:
     """Send a single message chunk via Telegram API. Raises on network error."""
-    import requests
+    from app.messaging.telegram import post_chunk
 
-    payload = {"chat_id": coerce_chat_id(chat_id), "text": chunk}
-    if parse_mode:
-        payload["parse_mode"] = parse_mode
-    if reply_to:
-        payload["reply_parameters"] = {"message_id": reply_to}
-    resp = requests.post(
-        f"{api_base}/sendMessage",
-        json=payload,
-        timeout=10,
-    )
+    resp = post_chunk(api_base, chat_id, chunk, parse_mode, reply_to)
     data = resp.json()
     if not data.get("ok"):
         print(f"[notify] Telegram API error: {resp.text[:200]}",

@@ -21,6 +21,7 @@ from typing import List, Optional
 
 from app.messaging.base import DEFAULT_MAX_MESSAGE_SIZE, Message, MessagingProvider, Update
 from app.messaging import register_provider
+from app.messaging.markdown_layout import lay_out_markdown, split_markdown
 
 
 # Rate limit: Slack allows ~1 msg/sec for chat.postMessage
@@ -39,6 +40,10 @@ _MAX_TS_TOKENS = 1000        # int token -> message ts, for reactions
 _SLACK_LINK_RE = re.compile(
     r"<(https?://[^|>\s]+)(?:(?:\|[^>]*)?>|\|?(?=\s|$))"
 )
+
+# Slack error codes that mean the markdown block itself was refused. Only these
+# justify a plain-text retry: any other error would fail the same way again.
+_BLOCK_REJECTION_ERRORS = frozenset({"invalid_blocks", "invalid_blocks_format"})
 
 # Unicode emoji -> Slack shortname (reactions.add wants a name, not the glyph).
 _SLACK_EMOJI_NAMES = {
@@ -170,26 +175,61 @@ class SlackProvider(MessagingProvider):
             with self._state_lock:
                 thread_ts = self._thread_by_token.get(reply_to_message_id, "")
 
+        # Lay out before chunking, so the size accounting covers the text
+        # actually sent. Missions author output for a plain-text file: the
+        # layout adds the blank lines Markdown needs between two kinds of
+        # block, and keeps indentation that Slack would drop. See
+        # app/messaging/markdown_layout.py.
+        laid_out = lay_out_markdown(text)
+
         ok = True
-        for chunk in self.chunk_message(text, max_size=MAX_MESSAGE_SIZE):
+        for chunk in self.chunk_message(laid_out, max_size=MAX_MESSAGE_SIZE):
             with self._send_lock:
                 self._apply_rate_limit()
 
-                kwargs = {"channel": self._channel_id, "text": chunk}
+                # Render through a Block Kit ``markdown`` block, not the plain
+                # ``text`` field. The text field is mrkdwn-only: standard
+                # Markdown from an LLM renders wrong there — **bold** shows
+                # literal asterisks, "*italic*" comes out bold, headings, tables
+                # and [links](url) render as raw characters. The markdown block
+                # accepts real Markdown and is documented for exactly this case
+                # ("you expect a markdown response from an LLM").
+                #
+                # ``text`` is still sent as the notification / accessibility
+                # fallback: mobile previews and screen readers read that field.
+                #
+                # Cumulative markdown-block budget is 12,000 chars per payload;
+                # chunks are DEFAULT_MAX_MESSAGE_SIZE (4000), so one block per
+                # call stays well inside it.
+                kwargs = {
+                    "channel": self._channel_id,
+                    "text": chunk,
+                    "blocks": [{"type": "markdown", "text": chunk}],
+                }
                 if thread_ts:
                     kwargs["thread_ts"] = thread_ts
-                try:
-                    resp = self._web_client.chat_postMessage(**kwargs)
-                    if not resp.get("ok"):
-                        print(f"[slack] API error: {resp.get('error', 'unknown')}",
-                              file=sys.stderr)
-                        ok = False
-                except Exception as e:
-                    print(f"[slack] Send error: {e}", file=sys.stderr)
+                error = self._post_chunk(kwargs)
+                if error in _BLOCK_REJECTION_ERRORS:
+                    # Never lose a message to the newer block type: Slack
+                    # refused the block itself, so the same chunk as plain
+                    # ``text`` can still arrive. The retry is a second call,
+                    # so it waits for the rate limit like any other.
+                    print(f"[slack] markdown block rejected ({error}); "
+                          f"retrying without blocks", file=sys.stderr)
+                    self._apply_rate_limit()
+                    plain = {k: v for k, v in kwargs.items() if k != "blocks"}
+                    error = self._post_chunk(plain)
+                if error:
                     ok = False
-                finally:
-                    self._last_send_time = time.time()
         return ok
+
+    def chunk_message(self, text: str, max_size: int = MAX_MESSAGE_SIZE) -> List[str]:
+        """Split at line ends, and close and reopen a code fence across chunks.
+
+        Each chunk is its own message, which Slack parses on its own. A cut
+        inside a code fence would render the rest of the code as text.
+        """
+        return split_markdown(text, max_size)
 
     def poll_updates(self, offset: Optional[int] = None) -> List[Update]:
         """Return buffered updates from Socket Mode.
@@ -305,6 +345,29 @@ class SlackProvider(MessagingProvider):
                 print(f"[slack] assistant status unavailable (skipping): {e}",
                       file=sys.stderr)
             return True
+
+    def _post_chunk(self, kwargs: dict) -> str:
+        """Post one chunk. Return "" on success, else the failure reason.
+
+        slack_sdk's ``WebClient`` never returns an ``ok: false`` answer: it
+        raises ``SlackApiError`` and puts Slack's error code (for example
+        ``invalid_blocks``) on the exception's response. The caller needs that
+        code to tell a rejected block from any other failure.
+        """
+        from slack_sdk.errors import SlackApiError
+
+        try:
+            self._web_client.chat_postMessage(**kwargs)
+            return ""
+        except SlackApiError as e:
+            code = e.response.get("error") or "unknown_error"
+            print(f"[slack] API error: {code}", file=sys.stderr)
+            return code
+        except Exception as e:
+            print(f"[slack] Send error: {e}", file=sys.stderr)
+            return "send_error"
+        finally:
+            self._last_send_time = time.time()
 
     def _apply_rate_limit(self):
         """Sleep if needed to comply with Slack's rate limit (~1 msg/sec)."""

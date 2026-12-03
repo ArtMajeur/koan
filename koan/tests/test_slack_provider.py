@@ -61,6 +61,13 @@ def provider():
     return p
 
 
+def _slack_api_error(code):
+    """Build the exception slack_sdk's WebClient raises on an ``ok: false`` answer."""
+    from slack_sdk.errors import SlackApiError
+    return SlackApiError("The request to the Slack API failed.",
+                         {"ok": False, "error": code})
+
+
 class TestGetters:
     def test_provider_name(self, provider):
         assert provider.get_provider_name() == "slack"
@@ -74,8 +81,19 @@ class TestSendMessage:
         provider._web_client.chat_postMessage.return_value = {"ok": True}
         assert provider.send_message("hello") is True
         provider._web_client.chat_postMessage.assert_called_once_with(
-            channel="C123", text="hello"
+            channel="C123",
+            text="hello",
+            blocks=[{"type": "markdown", "text": "hello"}],
         )
+
+    def test_multiline_text_is_laid_out_before_sending(self, provider):
+        """A list glued to the line above needs a blank line to render as a list."""
+        provider._web_client.chat_postMessage.return_value = {"ok": True}
+        assert provider.send_message("ACT TODAY\n- merge #463") is True
+        sent = provider._web_client.chat_postMessage.call_args.kwargs
+        assert sent["blocks"][0]["text"] == "ACT TODAY\n\n- merge #463"
+        # the notification fallback carries the same laid-out text
+        assert sent["text"] == "ACT TODAY\n\n- merge #463"
 
     def test_long_message_chunked(self, provider):
         provider._web_client.chat_postMessage.return_value = {"ok": True}
@@ -84,15 +102,76 @@ class TestSendMessage:
             assert provider.send_message("x" * 8500) is True
         assert provider._web_client.chat_postMessage.call_count == 3
 
-    def test_api_error(self, provider):
-        provider._web_client.chat_postMessage.return_value = {
-            "ok": False, "error": "channel_not_found"
-        }
+    def test_long_message_sent_completely_within_block_limit(self, provider):
+        """Every chunk is sent, and each block stays under Slack's 12,000 limit."""
+        provider._web_client.chat_postMessage.return_value = {"ok": True}
+        text = "word " * 3000  # 15,000 chars: over the per-payload block budget
+        with patch("app.messaging.slack.time.sleep"):
+            assert provider.send_message(text) is True
+        calls = provider._web_client.chat_postMessage.call_args_list
+        blocks = [c.kwargs["blocks"][0]["text"] for c in calls]
+        assert "".join(blocks) == text.rstrip()
+        assert all(len(b) <= 12000 for b in blocks)
+        assert all(c.kwargs["text"] == c.kwargs["blocks"][0]["text"] for c in calls)
+
+    def test_long_message_splits_at_line_ends_and_keeps_code_fenced(self, provider):
+        """Each chunk is its own message: a cut fence would render code as prose."""
+        provider._web_client.chat_postMessage.return_value = {"ok": True}
+        text = "Intro.\n```\n" + "x = 1\n" * 1000 + "```\nOutro."
+        with patch("app.messaging.slack.time.sleep"):
+            assert provider.send_message(text) is True
+        calls = provider._web_client.chat_postMessage.call_args_list
+        blocks = [c.kwargs["blocks"][0]["text"] for c in calls]
+        assert len(blocks) > 1
+        assert all(len(b) <= 4000 for b in blocks)
+        assert all(b.count("```") % 2 == 0 for b in blocks)
+        assert all(not b.startswith("x = 1") for b in blocks)
+        assert sum(b.count("x = 1") for b in blocks) == 1000
+
+    @pytest.mark.parametrize("code", ["invalid_blocks", "invalid_blocks_format"])
+    def test_rejected_block_is_retried_as_plain_text(self, provider, code):
+        # slack_sdk raises SlackApiError on an ``ok: false`` answer; it never
+        # returns one. The retry must react to the raised error.
+        provider._web_client.chat_postMessage.side_effect = [
+            _slack_api_error(code),
+            {"ok": True},
+        ]
+        with patch("app.messaging.slack.time.sleep"):
+            assert provider.send_message("**hi**") is True
+        retry = provider._web_client.chat_postMessage.call_args_list[1].kwargs
+        assert retry == {"channel": "C123", "text": "**hi**"}
+
+    def test_plain_text_retry_waits_for_the_rate_limit(self, provider):
+        """The retry is a second chat.postMessage call, so it is paced too."""
+        provider._web_client.chat_postMessage.side_effect = [
+            _slack_api_error("invalid_blocks"),
+            {"ok": True},
+        ]
+        with patch("app.messaging.slack.time.sleep") as sleep:
+            assert provider.send_message("hi") is True
+        sleep.assert_called_once()
+        assert sleep.call_args.args[0] > 0
+
+    def test_failed_plain_text_retry_reports_failure(self, provider):
+        provider._web_client.chat_postMessage.side_effect = [
+            _slack_api_error("invalid_blocks"),
+            _slack_api_error("channel_not_found"),
+        ]
+        with patch("app.messaging.slack.time.sleep"):
+            assert provider.send_message("hi") is False
+        assert provider._web_client.chat_postMessage.call_count == 2
+
+    @pytest.mark.parametrize("code", ["channel_not_found", "ratelimited", "msg_too_long"])
+    def test_api_error_other_than_block_rejection_is_not_retried(self, provider, code):
+        """Only a rejected block justifies a plain-text retry."""
+        provider._web_client.chat_postMessage.side_effect = _slack_api_error(code)
         assert provider.send_message("test") is False
+        assert provider._web_client.chat_postMessage.call_count == 1
 
     def test_exception(self, provider):
         provider._web_client.chat_postMessage.side_effect = Exception("network")
         assert provider.send_message("test") is False
+        assert provider._web_client.chat_postMessage.call_count == 1
 
     def test_not_configured(self):
         from app.messaging.slack import SlackProvider
@@ -238,7 +317,10 @@ class TestHandleSocketEvent:
 
         assert provider.send_message("here you go", reply_to_message_id=token) is True
         provider._web_client.chat_postMessage.assert_called_once_with(
-            channel="C123", text="here you go", thread_ts="200.5"
+            channel="C123",
+            text="here you go",
+            blocks=[{"type": "markdown", "text": "here you go"}],
+            thread_ts="200.5",
         )
 
     def test_non_command_slash_in_middle_ignored(self, provider):
@@ -428,21 +510,41 @@ class TestThreadedSend:
 
         assert provider.send_message("reply", reply_to_message_id=token) is True
         provider._web_client.chat_postMessage.assert_called_once_with(
-            channel="C123", text="reply", thread_ts="100.5"
+            channel="C123",
+            text="reply",
+            blocks=[{"type": "markdown", "text": "reply"}],
+            thread_ts="100.5",
         )
+
+    def test_every_chunk_and_retry_stays_in_thread(self, provider):
+        provider._web_client.chat_postMessage.side_effect = [
+            {"ok": True},
+            _slack_api_error("invalid_blocks"),
+            {"ok": True},
+        ]
+        provider._remember_thread(7, "300.5")
+        with patch("app.messaging.slack.time.sleep"):
+            assert provider.send_message("y" * 5000, reply_to_message_id=7) is True
+        calls = provider._web_client.chat_postMessage.call_args_list
+        assert len(calls) == 3
+        assert all(c.kwargs["thread_ts"] == "300.5" for c in calls)
 
     def test_unknown_token_posts_to_channel_root(self, provider):
         provider._web_client.chat_postMessage.return_value = {"ok": True}
         assert provider.send_message("hi", reply_to_message_id=4242) is True
         provider._web_client.chat_postMessage.assert_called_once_with(
-            channel="C123", text="hi"
+            channel="C123",
+            text="hi",
+            blocks=[{"type": "markdown", "text": "hi"}],
         )
 
     def test_no_reply_context_posts_to_channel_root(self, provider):
         provider._web_client.chat_postMessage.return_value = {"ok": True}
         assert provider.send_message("async note") is True
         provider._web_client.chat_postMessage.assert_called_once_with(
-            channel="C123", text="async note"
+            channel="C123",
+            text="async note",
+            blocks=[{"type": "markdown", "text": "async note"}],
         )
 
 

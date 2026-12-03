@@ -5,7 +5,8 @@ Format outbox messages via Claude for messaging delivery.
 ALL outbox messages must be Claude-formatted to ensure they are:
 - Conversational and human (not technical dumps)
 - In the human's preferred language
-- Plain text only (NO markdown, NO code blocks)
+- Light Markdown only (bold, lists, links, inline and fenced code), which the
+  messaging provider renders
 - Concise (2-4 sentences unless context requires more)
 - Natural tone matching Kōan's personality from soul.md
 
@@ -15,7 +16,6 @@ Reads raw content from stdin, formats it via Claude, outputs to stdout.
 """
 
 import hashlib
-import re
 import subprocess
 import sys
 from datetime import datetime
@@ -204,12 +204,9 @@ def format_message(raw_content: str, soul: str, prefs: str,
         )
 
         if result.returncode == 0 and result.stdout.strip():
-            from app.text_utils import strip_markdown
-
+            # Markdown stays: the messaging provider renders the subset the
+            # prompt allows (specs/components/bridge.md).
             formatted = result.stdout.strip()
-
-            # Safety check: remove any remaining markdown artifacts
-            formatted = strip_markdown(formatted)
 
             # Cache successful result (15 min TTL)
             cache.put(cache_key, formatted, ttl=900)
@@ -230,23 +227,20 @@ def format_message(raw_content: str, soul: str, prefs: str,
 
 
 def fallback_format(raw_content: str) -> str:
-    """Fallback formatting when the CLI provider is unavailable.
+    """Fallback formatting when the CLI provider is unavailable or busy.
+
+    Local only — no AI call, so it is safe while a mission runs (#1084).
+    Markdown and list markers stay; the messaging provider renders them.
 
     Args:
         raw_content: Raw message text
 
     Returns:
-        Minimally cleaned message
+        The message, trimmed and truncated for smartphone reading
     """
-    from app.text_utils import strip_markdown, DEFAULT_MAX_LENGTH
+    from app.text_utils import truncate_markdown, DEFAULT_MAX_LENGTH
 
-    cleaned = strip_markdown(raw_content)
-    # Strip list markers at line start
-    cleaned = re.sub(r'^[\-\*>]\s+', '', cleaned, flags=re.MULTILINE)
-    # Truncate for smartphone readability
-    if len(cleaned) > DEFAULT_MAX_LENGTH:
-        cleaned = cleaned[:DEFAULT_MAX_LENGTH - 3] + "..."
-    return cleaned.strip()
+    return truncate_markdown(raw_content.strip(), DEFAULT_MAX_LENGTH).strip()
 
 
 def main():

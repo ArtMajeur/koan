@@ -4,7 +4,6 @@ Encapsulates all Telegram-specific logic: sending messages,
 polling updates, chunking, flood protection, and credential validation.
 """
 
-import html as html_mod
 import json
 import os
 import re
@@ -17,52 +16,55 @@ import requests
 
 from app.messaging.base import DEFAULT_MAX_MESSAGE_SIZE, Message, MessagingProvider, Reaction, Update
 from app.messaging import register_provider
+from app.messaging.markdown_html import html_to_plain, markdown_to_html
 
 
 FLOOD_WINDOW_SECONDS = 300  # 5 minutes
 MAX_MESSAGE_SIZE = DEFAULT_MAX_MESSAGE_SIZE
 
-# Pattern for markdown code blocks: ```optional_lang\ncode\n```
-_CODE_BLOCK_RE = re.compile(r'```(?:[a-zA-Z]*\n)?(.*?)```', re.DOTALL)
-
-
-def _markdown_to_html(text: str) -> str:
-    """Convert markdown code blocks to HTML for Telegram's parse_mode=HTML.
-
-    Replaces ``` blocks with <pre> tags and escapes HTML entities everywhere.
-    Non-code text is escaped so that <, >, & don't break Telegram's HTML parser.
-    """
-    parts = text.split("```")
-    if len(parts) < 3:
-        # No complete code block pair — return escaped plain text
-        return html_mod.escape(text)
-
-    result = []
-    for i, part in enumerate(parts):
-        if i % 2 == 0:
-            # Outside code block — escape HTML entities
-            result.append(html_mod.escape(part))
-        else:
-            # Inside code block — strip optional language identifier
-            content = part
-            if content and not content.startswith("\n"):
-                # First line might be a language tag (e.g., "python\ncode...")
-                first_newline = content.find("\n")
-                if first_newline >= 0:
-                    first_line = content[:first_newline].strip()
-                    if first_line.isalpha():
-                        content = content[first_newline + 1:]
-                    # else: no language tag, keep full content
-                else:
-                    # Single-line code block, no language tag
-                    pass
-
-            content = content.strip("\n")
-            result.append(f"<pre>{html_mod.escape(content)}</pre>")
-    return "".join(result)
-
-
 _PRE_BLOCK_RE = re.compile(r"<pre>.*?</pre>", re.DOTALL)
+# Inline elements that markdown_html emits. No element contains another of the
+# same name, so the lazy match always ends on the right closing tag.
+_INLINE_ELEMENT_RE = re.compile(r"<(b|code|a)\b[^>]*>.*?</\1>", re.DOTALL)
+
+
+def is_html_rejection(data: dict, parse_mode: Optional[str]) -> bool:
+    """Whether Telegram refused a chunk that was sent in HTML parse mode.
+
+    Telegram answers markup it cannot parse with HTTP 400 ("can't parse
+    entities"). Every 400 in HTML mode counts: one plain-text resend costs a
+    request and never loses the message.
+    """
+    return (parse_mode == "HTML" and not data.get("ok")
+            and data.get("error_code") == 400)
+
+
+def _post_send_message(api_base: str, chat_id: str, text: str,
+                       parse_mode: Optional[str], reply_to: int):
+    """POST one sendMessage call and return the HTTP response."""
+    from app.utils import coerce_chat_id
+    payload = {"chat_id": coerce_chat_id(chat_id), "text": text}
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+    if reply_to:
+        payload["reply_parameters"] = {"message_id": reply_to}
+    return requests.post(f"{api_base}/sendMessage", json=payload, timeout=10)
+
+
+def post_chunk(api_base: str, chat_id: str, chunk: str,
+               parse_mode: Optional[str] = None, reply_to: int = 0):
+    """Send one chunk; resend it once as plain text if Telegram rejects the HTML.
+
+    Shared by the provider and notify's standalone path. Returns the final
+    HTTP response. Raises on network error.
+    """
+    resp = _post_send_message(api_base, chat_id, chunk, parse_mode, reply_to)
+    data = resp.json()
+    if is_html_rejection(data, parse_mode):
+        print(f"[telegram] HTML rejected ({str(data.get('description', ''))[:120]}); "
+              "resending the chunk as plain text", file=sys.stderr)
+        resp = _post_send_message(api_base, chat_id, html_to_plain(chunk), None, reply_to)
+    return resp
 
 
 def _hard_split(text: str, max_size: int) -> List[str]:
@@ -101,40 +103,58 @@ def _split_pre_block(block: str, max_size: int) -> List[str]:
     return out
 
 
-def _chunk_html_preserving_pre(html: str, max_size: int) -> List[str]:
-    """Chunk HTML into <= max_size pieces without splitting a ``<pre>`` pair.
+def _split_long_line(line: str, max_size: int) -> List[str]:
+    """Cut a line longer than max_size between inline elements, never inside one.
 
-    Telegram rejects a message whose ``<pre>``/``</pre>`` tags are unbalanced
-    ("can't find end tag corresponding to start tag pre"). The default
-    character-based chunker slices blindly and can cut a code block in half,
-    which makes *both* halves fail to parse — the whole message is silently
-    dropped. This splitter keeps every ``<pre>`` block intact; a block larger
-    than max_size is divided at line boundaries and each piece re-wrapped in
-    its own ``<pre>``.
+    An element that is itself longer than max_size is hard-sliced; Telegram
+    then rejects that chunk and the plain-text resend delivers it.
+    """
+    pieces: List[str] = []
+    pos = 0
+    for m in _INLINE_ELEMENT_RE.finditer(line):
+        pieces.extend(_hard_split(line[pos:m.start()], max_size))
+        pieces.extend(_hard_split(m.group(0), max_size))
+        pos = m.end()
+    pieces.extend(_hard_split(line[pos:], max_size))
+    return pieces
+
+
+def _split_text_segment(text: str, max_size: int) -> List[str]:
+    """Split text outside ``<pre>`` at line breaks, keeping each line whole."""
+    pieces: List[str] = []
+    for line in text.splitlines(keepends=True):
+        if len(line) <= max_size:
+            pieces.append(line)
+        else:
+            pieces.extend(_split_long_line(line, max_size))
+    return pieces
+
+
+def _chunk_html_preserving_tags(html: str, max_size: int) -> List[str]:
+    """Chunk HTML into <= max_size pieces without splitting a tag pair.
+
+    Telegram rejects a message whose tags are unbalanced ("can't find end
+    tag corresponding to start tag pre"). The default character-based chunker
+    slices blindly and can cut a code block in half, which makes *both*
+    halves fail to parse. This splitter keeps every ``<pre>`` block intact; a
+    block larger than max_size is divided at line boundaries and each piece
+    re-wrapped in its own ``<pre>``. Text outside code splits at line breaks,
+    so ``<b>``, ``<code>`` and ``<a>`` elements stay whole.
     """
     if len(html) <= max_size:
         return [html]
 
-    # Tokenize into <pre> blocks and the plain text around them.
-    segments: List[str] = []
+    pieces: List[str] = []
     pos = 0
     for m in _PRE_BLOCK_RE.finditer(html):
-        if m.start() > pos:
-            segments.append(html[pos:m.start()])
-        segments.append(m.group(0))
-        pos = m.end()
-    if pos < len(html):
-        segments.append(html[pos:])
-
-    # Break any oversized segment into <= max_size pieces.
-    pieces: List[str] = []
-    for seg in segments:
-        if len(seg) <= max_size:
-            pieces.append(seg)
-        elif seg.startswith("<pre>") and seg.endswith("</pre>"):
-            pieces.extend(_split_pre_block(seg, max_size))
+        pieces.extend(_split_text_segment(html[pos:m.start()], max_size))
+        block = m.group(0)
+        if len(block) <= max_size:
+            pieces.append(block)
         else:
-            pieces.extend(_hard_split(seg, max_size))
+            pieces.extend(_split_pre_block(block, max_size))
+        pos = m.end()
+    pieces.extend(_split_text_segment(html[pos:], max_size))
 
     # Greedily pack pieces into chunks without exceeding max_size.
     chunks: List[str] = []
@@ -367,9 +387,9 @@ class TelegramProvider(MessagingProvider):
         Retries each chunk up to 3 times with exponential backoff (1s/2s/4s)
         on transient network failures (connection errors, timeouts).
 
-        If the text contains markdown code blocks (```), they are converted to
-        HTML <pre> tags and sent with parse_mode=HTML so Telegram renders them
-        as monospace blocks.
+        Markdown (bold, links, code, headings) is converted to Telegram HTML
+        and sent with parse_mode=HTML; see app/messaging/markdown_html.py. A
+        chunk Telegram rejects in HTML mode is resent once as plain text.
 
         Internal method exposed for notify.py's test-only _send_raw_bypass_flood().
         Normal callers should use send_message() which includes flood protection.
@@ -380,16 +400,15 @@ class TelegramProvider(MessagingProvider):
             print("[telegram] Not configured — cannot send.", file=sys.stderr)
             return False
 
-        # Auto-detect markdown code blocks and convert to HTML for rendering
-        parse_mode = None
-        if "```" in text:
-            text = _markdown_to_html(text)
-            parse_mode = "HTML"
+        # Render the outbound Markdown subset as Telegram HTML. Text with
+        # nothing to render keeps the plain path, byte for byte.
+        html = markdown_to_html(text)
+        parse_mode = "HTML" if html is not None else None
 
         self._last_message_ids = []
-        if parse_mode == "HTML":
-            # Preserve <pre> pairs so a split never breaks Telegram's parser.
-            chunks = _chunk_html_preserving_pre(text, MAX_MESSAGE_SIZE)
+        if html is not None:
+            # Keep tag pairs whole so a split never breaks Telegram's parser.
+            chunks = _chunk_html_preserving_tags(html, MAX_MESSAGE_SIZE)
         else:
             chunks = self.chunk_message(text, max_size=MAX_MESSAGE_SIZE)
         total = len(chunks)
@@ -425,17 +444,7 @@ class TelegramProvider(MessagingProvider):
 
     def _send_chunk(self, chunk: str, parse_mode: str = None, reply_to: int = 0) -> bool:
         """Send a single chunk via Telegram API. Raises on network error."""
-        from app.utils import coerce_chat_id
-        payload = {"chat_id": coerce_chat_id(self._chat_id), "text": chunk}
-        if parse_mode:
-            payload["parse_mode"] = parse_mode
-        if reply_to:
-            payload["reply_parameters"] = {"message_id": reply_to}
-        resp = requests.post(
-            f"{self._api_base}/sendMessage",
-            json=payload,
-            timeout=10,
-        )
+        resp = post_chunk(self._api_base, self._chat_id, chunk, parse_mode, reply_to)
         data = resp.json()
         if not data.get("ok"):
             print(
