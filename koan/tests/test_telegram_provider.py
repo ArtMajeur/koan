@@ -8,8 +8,7 @@ import requests
 from app.messaging.telegram import (
     TelegramProvider,
     FLOOD_WINDOW_SECONDS,
-    _chunk_html_preserving_pre,
-    _markdown_to_html,
+    _chunk_html_preserving_tags,
 )
 
 
@@ -412,76 +411,6 @@ class TestSendTyping:
         assert p.send_typing() is False
 
 
-class TestMarkdownToHtml:
-    """Tests for _markdown_to_html — markdown code block → HTML <pre> conversion."""
-
-    def test_simple_code_block(self):
-        text = "Header\n\n```\ncode here\n```"
-        result = _markdown_to_html(text)
-        assert "<pre>code here</pre>" in result
-        assert "```" not in result
-
-    def test_text_outside_block_is_escaped(self):
-        text = "x < y & z > w\n```\ncode\n```"
-        result = _markdown_to_html(text)
-        assert "x &lt; y &amp; z &gt; w" in result
-        assert "<pre>code</pre>" in result
-
-    def test_code_inside_block_is_escaped(self):
-        text = "header\n```\nif (x < 10) { foo(); }\n```"
-        result = _markdown_to_html(text)
-        assert "<pre>if (x &lt; 10) { foo(); }</pre>" in result
-
-    def test_language_identifier_stripped(self):
-        text = "header\n```python\nprint('hello')\n```"
-        result = _markdown_to_html(text)
-        assert "<pre>print(&#x27;hello&#x27;)</pre>" in result
-        assert "python" not in result
-
-    def test_no_code_blocks_returns_escaped_text(self):
-        text = "just plain text with <html>"
-        result = _markdown_to_html(text)
-        assert result == "just plain text with &lt;html&gt;"
-
-    def test_unclosed_code_block_returns_escaped_plaintext(self):
-        """Unclosed code block (single ```) — no pair found, escape as plain text."""
-        text = "header <b>\n```\nunclosed code"
-        result = _markdown_to_html(text)
-        # No complete pair — function escapes HTML entities but keeps backticks
-        assert "&lt;b&gt;" in result
-        assert "<pre>" not in result  # No code block rendered
-
-    def test_multiple_code_blocks(self):
-        text = "intro\n```\nblock1\n```\nmiddle\n```\nblock2\n```"
-        result = _markdown_to_html(text)
-        assert "<pre>block1</pre>" in result
-        assert "<pre>block2</pre>" in result
-        assert "middle" in result
-
-    def test_non_alpha_first_line_kept_as_code(self):
-        """First line with non-alpha chars is code, not a language tag."""
-        text = "header\n```\n10:00 — Step 1\n10:05 — Step 2\n```"
-        result = _markdown_to_html(text)
-        assert "10:00" in result
-        assert "Step 1" in result
-
-    def test_live_skill_format(self):
-        """Test the exact format produced by /live handler."""
-        text = (
-            "# Mission: fix bug\n"
-            "Project: koan\n\n"
-            "```\n"
-            "10:00 — Investigating\n"
-            "10:05 — Found root cause\n"
-            "```"
-        )
-        result = _markdown_to_html(text)
-        assert "<pre>" in result
-        assert "10:00" in result
-        assert "10:05" in result
-        assert "```" not in result
-
-
 class TestSendWithParseMode:
     """Tests that code blocks trigger HTML parse_mode in API calls."""
 
@@ -522,6 +451,70 @@ class TestSendWithParseMode:
         assert "<pre>" in payload["text"]
         assert "10:00" in payload["text"]
 
+    @patch("app.messaging.telegram.requests.post")
+    def test_bold_list_and_link_rendered_as_html(self, mock_post, provider):
+        """A formatter-shaped notification renders bold, code and links."""
+        mock_post.return_value = MagicMock(json=lambda: {"ok": True})
+        provider._send_raw(
+            "🏁 [my-toolkit] **Merged**\n"
+            "- `outbox.py` keeps Markdown\n"
+            "- [PR #26](https://github.com/owner/repo/pull/26)"
+        )
+        payload = mock_post.call_args[1]["json"]
+        assert payload["parse_mode"] == "HTML"
+        assert payload["text"] == (
+            "🏁 [my-toolkit] <b>Merged</b>\n"
+            "- <code>outbox.py</code> keeps Markdown\n"
+            '- <a href="https://github.com/owner/repo/pull/26">PR #26</a>'
+        )
+
+    @patch("app.messaging.telegram.requests.post")
+    def test_identifiers_sent_unchanged_as_plain_text(self, mock_post, provider):
+        mock_post.return_value = MagicMock(json=lambda: {"ok": True})
+        text = "Renamed __init__.py; run(**kwargs) and x**2 still work"
+        provider._send_raw(text)
+        payload = mock_post.call_args[1]["json"]
+        assert "parse_mode" not in payload
+        assert payload["text"] == text
+
+
+class TestHtmlRejectedFallback:
+    """A chunk Telegram's HTML parser rejects is resent once as plain text."""
+
+    _REJECTED = {
+        "ok": False,
+        "error_code": 400,
+        "description": "Bad Request: can't parse entities: Unexpected end tag at byte offset 9",
+    }
+
+    @patch("app.messaging.telegram.requests.post")
+    def test_rejected_html_resent_as_plain_text(self, mock_post, provider):
+        mock_post.side_effect = [
+            MagicMock(json=lambda: self._REJECTED, text="can't parse entities"),
+            MagicMock(json=lambda: {"ok": True, "result": {"message_id": 7}}),
+        ]
+        text = "**Done** — see [PR #26](https://github.com/owner/repo/pull/26)"
+        assert provider._send_raw(text) is True
+        assert mock_post.call_count == 2
+        retry = mock_post.call_args_list[1][1]["json"]
+        assert "parse_mode" not in retry
+        assert retry["text"] == (
+            "Done — see PR #26 (https://github.com/owner/repo/pull/26)"
+        )
+        assert provider.get_last_message_ids() == [7]
+
+    @patch("app.messaging.telegram.requests.post")
+    def test_plain_text_failure_is_not_retried(self, mock_post, provider):
+        mock_post.return_value = MagicMock(json=lambda: self._REJECTED, text="err")
+        assert provider._send_raw("plain text") is False
+        assert mock_post.call_count == 1
+
+    @patch("app.messaging.telegram.requests.post")
+    def test_plain_retry_failure_returns_false(self, mock_post, provider):
+        mock_post.return_value = MagicMock(json=lambda: self._REJECTED, text="err")
+        assert provider._send_raw("**Done**") is False
+        assert mock_post.call_count == 2
+
 
 class TestAddReaction:
     @patch("app.messaging.telegram.requests.post")
@@ -557,14 +550,14 @@ class TestChunkHtmlPreservingPre:
 
     def test_small_html_unchanged(self):
         html = "<pre>hi</pre>"
-        assert _chunk_html_preserving_pre(html, 4000) == [html]
+        assert _chunk_html_preserving_tags(html, 4000) == [html]
 
     def test_large_single_pre_block_split_keeps_tags_balanced(self):
         # One <pre> table far bigger than the limit — the real failure shape.
         inner = "\n".join(f"row-{i:04d} some data here" for i in range(400))
         html = f"<pre>{inner}</pre>"
         assert len(html) > 4000
-        chunks = _chunk_html_preserving_pre(html, 4000)
+        chunks = _chunk_html_preserving_tags(html, 4000)
         assert len(chunks) > 1
         for c in chunks:
             assert len(c) <= 4000
@@ -581,17 +574,51 @@ class TestChunkHtmlPreservingPre:
         block = "<pre>" + "\n".join(f"line {i}" for i in range(300)) + "</pre>"
         html = block + "\n\n" + block
         assert len(html) > 4000
-        chunks = _chunk_html_preserving_pre(html, 4000)
+        chunks = _chunk_html_preserving_tags(html, 4000)
         for c in chunks:
             assert len(c) <= 4000
             assert self._balanced(c)
 
     def test_oversized_single_line_hard_split_stays_balanced(self):
         html = "<pre>" + "x" * 9000 + "</pre>"
-        chunks = _chunk_html_preserving_pre(html, 4000)
+        chunks = _chunk_html_preserving_tags(html, 4000)
         for c in chunks:
             assert len(c) <= 4000
             assert self._balanced(c)
+
+
+class TestChunkHtmlPreservingInlineTags:
+    """A chunk boundary never splits an inline element that fits in one chunk."""
+
+    @staticmethod
+    def _balanced(chunk):
+        return (chunk.count("<b>") == chunk.count("</b>")
+                and chunk.count("<a ") == chunk.count("</a>")
+                and chunk.count("<code>") == chunk.count("</code>"))
+
+    def test_long_list_splits_at_line_breaks(self):
+        lines = [
+            f'- <b>item {i}</b>: <a href="https://github.com/owner/repo/pull/{i}">PR</a>'
+            for i in range(200)
+        ]
+        html = "\n".join(lines)
+        assert len(html) > 4000
+        chunks = _chunk_html_preserving_tags(html, 4000)
+        assert len(chunks) > 1
+        for c in chunks:
+            assert len(c) <= 4000
+            assert self._balanced(c)
+        assert "".join(chunks) == html
+
+    def test_single_oversized_line_never_cuts_an_element(self):
+        html = "<b>bold</b> <code>x</code> " * 400
+        assert len(html) > 4000
+        chunks = _chunk_html_preserving_tags(html, 4000)
+        assert len(chunks) > 1
+        for c in chunks:
+            assert len(c) <= 4000
+            assert self._balanced(c)
+        assert "".join(chunks) == html
 
 
 class TestSendRawPreChunking:
@@ -610,3 +637,20 @@ class TestSendRawPreChunking:
             text = payload["text"]
             assert len(text) <= 4000
             assert text.count("<pre>") == text.count("</pre>")
+
+    @patch("app.messaging.telegram.requests.post")
+    def test_long_markdown_digest_every_chunk_has_balanced_tags(self, mock_post, provider):
+        mock_post.return_value = MagicMock(json=lambda: {"ok": True})
+        digest = "\n".join(
+            f"- **my-toolkit#{i}** approved, green: [merge it](https://github.com/owner/repo/pull/{i})"
+            for i in range(200)
+        )
+        assert provider._send_raw(digest) is True
+        assert mock_post.call_count > 1
+        for call in mock_post.call_args_list:
+            payload = call[1]["json"]
+            assert payload.get("parse_mode") == "HTML"
+            text = payload["text"]
+            assert len(text) <= 4000
+            assert text.count("<b>") == text.count("</b>")
+            assert text.count("<a ") == text.count("</a>")
