@@ -4,7 +4,7 @@ title: "Slack Setup Guide"
 description: "Step-by-step guide to configuring Kōan with Slack (Socket Mode app setup, scopes, env vars) plus Slack-specific behavior like threading, reactions, and the assistant \"thinking\" status."
 tags: [messaging]
 created: 2026-05-28
-updated: 2026-11-26
+updated: 2026-12-03
 ---
 
 # Slack Setup Guide
@@ -193,6 +193,23 @@ You should see in the logs:
 
 - Slack limits `chat.postMessage` to ~1 message/second. Kōan handles this automatically with built-in rate limiting.
 - Long messages are chunked to 4000 characters per message.
+
+### How Kōan formats outbound messages
+
+- Kōan posts each message as a Block Kit `markdown` block. Standard Markdown
+  renders: `**bold**`, headings, tables, and links such as `[#123](url)`.
+- Kōan first adds the blank lines that Markdown needs. Agent output is written
+  with single newlines, which Markdown would merge into one paragraph. Lists,
+  tables and quotes stay tight. Fenced code is not changed.
+- The plain `text` field carries the same chunk. Slack uses it for
+  notifications, mobile previews and screen readers.
+- If Slack rejects the block, Kōan retries the chunk once as plain `text`, so
+  the message still arrives. A log line `retrying without blocks` records this.
+- Kōan splits a long message at 4000 characters and sends every chunk. Each
+  chunk stays inside the Block Kit limit of 12,000 characters per payload.
+  The split ignores Markdown structure, so a long code block can break across
+  two messages.
+- Replies to a thread stay in that thread (`thread_ts`).
 
 ## How Kōan behaves in Slack
 
