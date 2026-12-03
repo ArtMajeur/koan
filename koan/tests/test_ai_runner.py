@@ -27,17 +27,13 @@ from app.ai_runner import (
 # ---------------------------------------------------------------------------
 
 class TestCleanResponse:
-    def test_strips_markdown_decorators(self):
-        text = "### Header\n**bold** and __underline__"
-        cleaned = _clean_response(text)
-        assert "###" not in cleaned
-        assert "**" not in cleaned
-        assert "__" not in cleaned
+    def test_keeps_markdown_for_the_provider(self):
+        text = "### Header\n**bold** and __init__.py"
+        assert _clean_response(text) == text
 
-    def test_strips_code_fences(self):
+    def test_keeps_code_fences(self):
         text = "```python\nprint('hello')\n```"
-        cleaned = _clean_response(text)
-        assert "```" not in cleaned
+        assert _clean_response(text) == text
 
     def test_strips_max_turns_error(self):
         text = "Error: max turns reached\nGood content here"

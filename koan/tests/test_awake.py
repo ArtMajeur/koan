@@ -2457,26 +2457,20 @@ class TestChatEmptyResponseRetry:
 
 
 class TestCleanChatResponse:
-    """Test _clean_chat_response strips errors, markdown, and truncates."""
+    """Test _clean_chat_response strips errors, keeps Markdown, and truncates."""
 
     def test_strips_max_turns_error(self):
         text = "Some reply\nError: Reached max turns (1)\nMore text"
         assert "max turns" not in _clean_chat_response(text)
         assert "Some reply" in _clean_chat_response(text)
 
-    def test_strips_markdown(self):
-        text = "**Bold** and ```code``` and __underline__ and ~~strike~~"
-        result = _clean_chat_response(text)
-        assert "**" not in result
-        assert "```" not in result
-        assert "__" not in result
-        assert "~~" not in result
+    def test_keeps_markdown_and_identifiers(self):
+        text = "**Bold** and `__init__.py` and run(**kwargs)\n- item"
+        assert _clean_chat_response(text) == text
 
-    def test_strips_headings(self):
+    def test_keeps_headings(self):
         text = "## Heading\nContent"
-        result = _clean_chat_response(text)
-        assert "##" not in result
-        assert "Content" in result
+        assert _clean_chat_response(text) == text
 
     def test_truncates_long_messages(self):
         text = "x" * 2500
