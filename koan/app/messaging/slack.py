@@ -41,6 +41,10 @@ _SLACK_LINK_RE = re.compile(
     r"<(https?://[^|>\s]+)(?:(?:\|[^>]*)?>|\|?(?=\s|$))"
 )
 
+# Slack error codes that mean the markdown block itself was refused. Only these
+# justify a plain-text retry: any other error would fail the same way again.
+_BLOCK_REJECTION_ERRORS = frozenset({"invalid_blocks", "invalid_blocks_format"})
+
 # Unicode emoji -> Slack shortname (reactions.add wants a name, not the glyph).
 _SLACK_EMOJI_NAMES = {
     "✅": "white_check_mark",
@@ -205,25 +209,19 @@ class SlackProvider(MessagingProvider):
                 }
                 if thread_ts:
                     kwargs["thread_ts"] = thread_ts
-                try:
-                    resp = self._web_client.chat_postMessage(**kwargs)
-                    if not resp.get("ok"):
-                        # Never lose a message to the newer block type — retry
-                        # once as plain text if the block was rejected.
-                        err = resp.get("error", "unknown")
-                        print(f"[slack] API error: {err}; retrying without blocks",
-                              file=sys.stderr)
-                        retry = {k: v for k, v in kwargs.items() if k != "blocks"}
-                        resp = self._web_client.chat_postMessage(**retry)
-                        if not resp.get("ok"):
-                            print(f"[slack] API error on fallback: "
-                                  f"{resp.get('error', 'unknown')}", file=sys.stderr)
-                            ok = False
-                except Exception as e:
-                    print(f"[slack] Send error: {e}", file=sys.stderr)
+                error = self._post_chunk(kwargs)
+                if error in _BLOCK_REJECTION_ERRORS:
+                    # Never lose a message to the newer block type: Slack
+                    # refused the block itself, so the same chunk as plain
+                    # ``text`` can still arrive. The retry is a second call,
+                    # so it waits for the rate limit like any other.
+                    print(f"[slack] markdown block rejected ({error}); "
+                          f"retrying without blocks", file=sys.stderr)
+                    self._apply_rate_limit()
+                    plain = {k: v for k, v in kwargs.items() if k != "blocks"}
+                    error = self._post_chunk(plain)
+                if error:
                     ok = False
-                finally:
-                    self._last_send_time = time.time()
         return ok
 
     def poll_updates(self, offset: Optional[int] = None) -> List[Update]:
@@ -340,6 +338,29 @@ class SlackProvider(MessagingProvider):
                 print(f"[slack] assistant status unavailable (skipping): {e}",
                       file=sys.stderr)
             return True
+
+    def _post_chunk(self, kwargs: dict) -> str:
+        """Post one chunk. Return "" on success, else the failure reason.
+
+        slack_sdk's ``WebClient`` never returns an ``ok: false`` answer: it
+        raises ``SlackApiError`` and puts Slack's error code (for example
+        ``invalid_blocks``) on the exception's response. The caller needs that
+        code to tell a rejected block from any other failure.
+        """
+        from slack_sdk.errors import SlackApiError
+
+        try:
+            self._web_client.chat_postMessage(**kwargs)
+            return ""
+        except SlackApiError as e:
+            code = e.response.get("error") or "unknown_error"
+            print(f"[slack] API error: {code}", file=sys.stderr)
+            return code
+        except Exception as e:
+            print(f"[slack] Send error: {e}", file=sys.stderr)
+            return "send_error"
+        finally:
+            self._last_send_time = time.time()
 
     def _apply_rate_limit(self):
         """Sleep if needed to comply with Slack's rate limit (~1 msg/sec)."""

@@ -203,8 +203,10 @@ You should see in the logs:
   tables and quotes stay tight. Fenced code is not changed.
 - The plain `text` field carries the same chunk. Slack uses it for
   notifications, mobile previews and screen readers.
-- If Slack rejects the block, Kōan retries the chunk once as plain `text`, so
-  the message still arrives. A log line `retrying without blocks` records this.
+- If Slack rejects the block (`invalid_blocks` or `invalid_blocks_format`),
+  Kōan retries the chunk once as plain `text`, so the message still arrives. A
+  log line `retrying without blocks` records this. The retry waits for the
+  rate limit. Kōan does not retry any other error here; the send fails.
 - Kōan splits a long message at 4000 characters and sends every chunk. Each
   chunk stays inside the Block Kit limit of 12,000 characters per payload.
   The split ignores Markdown structure, so a long code block can break across
