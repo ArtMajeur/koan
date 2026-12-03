@@ -169,6 +169,44 @@ class TestSendMessage:
         assert txn_a != txn_b
 
     @patch("app.messaging.matrix.requests.put")
+    def test_markdown_sent_as_formatted_html_with_plain_body(self, mock_put, provider):
+        mock_put.return_value = MagicMock(status_code=200)
+        text = (
+            "**Merged** my-toolkit#12\n"
+            "- `__init__.py` cleaned\n"
+            "- [PR](https://github.com/owner/repo/pull/12)"
+        )
+        assert provider.send_message(text) is True
+        content = mock_put.call_args[1]["json"]
+        assert content["msgtype"] == "m.text"
+        assert content["format"] == "org.matrix.custom.html"
+        assert content["formatted_body"] == (
+            "<b>Merged</b> my-toolkit#12<br>"
+            "- <code>__init__.py</code> cleaned<br>"
+            '- <a href="https://github.com/owner/repo/pull/12">PR</a>'
+        )
+        assert content["body"] == (
+            "Merged my-toolkit#12\n"
+            "- __init__.py cleaned\n"
+            "- PR (https://github.com/owner/repo/pull/12)"
+        )
+
+    @patch("app.messaging.matrix.requests.put")
+    def test_code_block_keeps_its_newlines(self, mock_put, provider):
+        mock_put.return_value = MagicMock(status_code=200)
+        provider.send_message("Log:\n```\nline 1\nline 2\n```")
+        content = mock_put.call_args[1]["json"]
+        assert content["formatted_body"] == "Log:<br><pre>line 1\nline 2</pre>"
+
+    @patch("app.messaging.matrix.requests.put")
+    def test_identifiers_sent_as_plain_body_only(self, mock_put, provider):
+        mock_put.return_value = MagicMock(status_code=200)
+        text = "Renamed __init__.py; run(**kwargs) still works"
+        provider.send_message(text)
+        content = mock_put.call_args[1]["json"]
+        assert content == {"msgtype": "m.text", "body": text}
+
+    @patch("app.messaging.matrix.requests.put")
     def test_chunks_get_distinct_txn_ids(self, mock_put, provider):
         """Chunks of one message must not collide on txn id (would drop a chunk)."""
         mock_put.return_value = MagicMock(status_code=200)
