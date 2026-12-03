@@ -95,11 +95,34 @@ class TestSendMessage:
             assert provider.send_message("x" * 8500) is True
         assert provider._web_client.chat_postMessage.call_count == 3
 
+    def test_long_message_sent_completely_within_block_limit(self, provider):
+        """Every chunk is sent, and each block stays under Slack's 12,000 limit."""
+        provider._web_client.chat_postMessage.return_value = {"ok": True}
+        text = "word " * 3000  # 15,000 chars: over the per-payload block budget
+        with patch("app.messaging.slack.time.sleep"):
+            assert provider.send_message(text) is True
+        calls = provider._web_client.chat_postMessage.call_args_list
+        blocks = [c.kwargs["blocks"][0]["text"] for c in calls]
+        assert "".join(blocks) == text.rstrip()
+        assert all(len(b) <= 12000 for b in blocks)
+        assert all(c.kwargs["text"] == c.kwargs["blocks"][0]["text"] for c in calls)
+
+    def test_rejected_block_is_retried_as_plain_text(self, provider):
+        provider._web_client.chat_postMessage.side_effect = [
+            {"ok": False, "error": "invalid_blocks"},
+            {"ok": True},
+        ]
+        assert provider.send_message("**hi**") is True
+        retry = provider._web_client.chat_postMessage.call_args_list[1].kwargs
+        assert retry == {"channel": "C123", "text": "**hi**"}
+
     def test_api_error(self, provider):
         provider._web_client.chat_postMessage.return_value = {
             "ok": False, "error": "channel_not_found"
         }
         assert provider.send_message("test") is False
+        # one block attempt, then one plain-text retry
+        assert provider._web_client.chat_postMessage.call_count == 2
 
     def test_exception(self, provider):
         provider._web_client.chat_postMessage.side_effect = Exception("network")
@@ -447,6 +470,19 @@ class TestThreadedSend:
             blocks=[{"type": "markdown", "text": "reply"}],
             thread_ts="100.5",
         )
+
+    def test_every_chunk_and_retry_stays_in_thread(self, provider):
+        provider._web_client.chat_postMessage.side_effect = [
+            {"ok": True},
+            {"ok": False, "error": "invalid_blocks"},
+            {"ok": True},
+        ]
+        provider._remember_thread(7, "300.5")
+        with patch("app.messaging.slack.time.sleep"):
+            assert provider.send_message("y" * 5000, reply_to_message_id=7) is True
+        calls = provider._web_client.chat_postMessage.call_args_list
+        assert len(calls) == 3
+        assert all(c.kwargs["thread_ts"] == "300.5" for c in calls)
 
     def test_unknown_token_posts_to_channel_root(self, provider):
         provider._web_client.chat_postMessage.return_value = {"ok": True}
