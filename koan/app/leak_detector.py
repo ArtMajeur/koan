@@ -70,6 +70,9 @@ _PATTERNS: List[Tuple[re.Pattern, str]] = [
 
     # Slack tokens
     (re.compile(r'xox[bprs]-[0-9a-zA-Z-]{20,}'), "Slack token"),
+
+    # Jam personal access tokens (Jam MCP / CLI)
+    (re.compile(r'jam_pat_[A-Za-z0-9_-]{20,}'), "Jam personal access token"),
 ]
 
 _REDACTED = "[REDACTED]"

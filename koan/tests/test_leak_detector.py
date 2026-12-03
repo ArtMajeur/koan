@@ -182,6 +182,15 @@ class TestRedactSecrets:
         clean, detected = redact_secrets(text)
         assert "Slack token" in detected
 
+    # -- Jam tokens --
+
+    def test_jam_personal_access_token(self):
+        token = _fake("jam_" + "pat_", 40)
+        text = f"Authorization: Bearer {token}"
+        clean, detected = redact_secrets(text)
+        assert "jam_pat_" not in clean
+        assert "Jam personal access token" in detected
+
     # -- Multiple secrets --
 
     def test_multiple_secrets_all_redacted(self):
