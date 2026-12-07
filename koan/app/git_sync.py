@@ -185,15 +185,22 @@ class GitSync:
         nor backing an open pull request — likely leftovers from aborted or
         forgotten work.
 
+        A local branch whose upstream is gone is not an orphan: a human
+        deleted its remote branch, so it was abandoned on purpose. See
+        ``_get_gone_branches()``.
+
         Fail-safe: returns ``[]`` on GitHub API errors to avoid false positives.
         Caveat: ``gh pr list --limit`` caps results — repos with more open PRs
         than the limit may produce false orphans (notified but not deleted).
         """
-        unmerged = self.get_unmerged_branches()
+        prefix = _get_prefix()
+        gone = self._get_gone_branches(prefix)
+        if gone:
+            log.debug("Skipping branches with a deleted remote: %s", sorted(gone))
+        unmerged = [b for b in self.get_unmerged_branches() if b not in gone]
         if not unmerged:
             return []
 
-        prefix = _get_prefix()
         try:
             from app.github import run_gh
             raw = run_gh(
@@ -225,6 +232,32 @@ class GitSync:
         }
 
         return sorted(b for b in unmerged if b not in pr_branches)
+
+    def _get_gone_branches(self, prefix: str) -> set:
+        """Return local agent branches whose remote branch was deleted.
+
+        After ``git fetch --prune``, git marks the upstream of such a branch
+        as ``[gone]``. A branch that was never pushed has no upstream, so it
+        is not returned. A branch still present under ``origin/`` is not
+        returned either, even if its own upstream points elsewhere.
+
+        Returns an empty set when git fails, so detection keeps reporting.
+        """
+        output = run_git(
+            self.project_path,
+            "for-each-ref",
+            "--format=%(refname) %(upstream:track)",
+            f"refs/heads/{prefix}*",
+            f"refs/remotes/origin/{prefix}*",
+        )
+        gone, on_origin = set(), set()
+        for line in output.splitlines():
+            ref, _, track = line.strip().partition(" ")
+            if ref.startswith("refs/remotes/origin/"):
+                on_origin.add(ref[len("refs/remotes/origin/"):])
+            elif ref.startswith("refs/heads/") and track == "[gone]":
+                gone.add(ref[len("refs/heads/"):])
+        return gone - on_origin
 
     def _get_current_branch(self) -> str:
         """Return the current branch name, or empty string on failure."""

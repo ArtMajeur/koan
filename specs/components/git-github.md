@@ -4,7 +4,7 @@ title: "Component Spec — Git & GitHub"
 description: "Design contract for everything touching git history or the GitHub API: branch/PR creation, sync, webhook/notification handling, and rebase/recreate/CI-fix workflows."
 tags: [git-github]
 created: 2026-06-27
-updated: 2026-11-09
+updated: 2026-12-07
 ---
 
 # Component Spec — Git & GitHub
@@ -238,6 +238,9 @@ before any free-form fallback:
 - Webhook is opt-in and off by default; polling must stay correct as the reliability
   fallback.
 - Orphan-branch detection only notifies; it never deletes — deletion stays human-driven.
+- A local agent branch whose upstream is gone (its remote branch was deleted) is never an
+  orphan. Deleting the remote branch is a human decision to abandon it. A branch that was
+  never pushed has no upstream and stays an orphan candidate.
 
 ## Change protocol
 
