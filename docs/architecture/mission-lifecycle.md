@@ -4,7 +4,7 @@ title: "Mission Lifecycle"
 description: "Explains the mission queue format and lifecycle (Pending/In Progress/Done/Failed), org-wide missions, branch prep, direct skill dispatch, scheduling, recovery/retries, and missions.md integrity/size-bound safeguards."
 tags: [architecture]
 created: 2026-05-28
-updated: 2026-09-21
+updated: 2026-12-07
 ---
 
 # Mission Lifecycle
@@ -68,6 +68,24 @@ into `workspace/`).
    result and configured guards.
 6. Post-mission reflection, journal writing, PR creation, security review,
    auto-merge checks, and autoreview queuing run only when their conditions apply.
+
+### Finding the mission to start or finalize
+
+The picker removes the `[project:X]` tag from the mission title. Two lines can
+therefore have the same title: a recurring skill scheduled on two projects
+queues the same text twice, for example after a quota pause covers both slots.
+The lifecycle transforms use two rules so that one project's run never moves
+the other project's line:
+
+- `start_mission()`, `complete_mission()` and `fail_mission()` receive the
+  project the agent loop resolved. They first look for a line tagged with that
+  project (case-insensitive). If no tagged line matches, they take the first
+  line with the same text. This fallback keeps alias tags working: the loop
+  passes the canonical name (`koan`), which never equals an alias tag
+  (`[project:kn]`).
+- `complete_mission()` and `fail_mission()` look in In Progress before Pending.
+  The mission that finishes is In Progress. Pending is only the fallback for a
+  mission that fails before it starts, for example when git preparation fails.
 
 ### In-turn completion before finalization
 
