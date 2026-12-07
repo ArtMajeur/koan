@@ -3434,7 +3434,9 @@ class TestRunIterationErrorAction:
         )
 
         # Mission moved to Failed
-        mock_update.assert_called_once_with(instance, "do stuff", failed=True)
+        mock_update.assert_called_once_with(
+            instance, "do stuff", failed=True, project_name="foo",
+        )
         # User notified about the error (filter out first-iteration startup
         # notifications which can also fire when count=0).
         error_msgs = [
@@ -6802,6 +6804,53 @@ class TestRunSkillMissionCleanup(TestRunSkillMissionEnv):
 class TestUpdateMissionInFile:
     """Test _update_mission_in_file needle matching."""
 
+    SAME_TEXT_QUEUE = (
+        "# Missions\n\n"
+        "## Pending\n\n"
+        "- [project:alpha] [daily] /security_check ⏳(2026-12-01T07:58)\n"
+        "- [project:beta] [daily] /security_check ⏳(2026-12-01T07:58)\n\n"
+        "## In Progress\n\n"
+        "## Done\n\n"
+        "## Failed\n"
+    )
+    SAME_TEXT_TITLE = "[daily] /security_check ⏳(2026-12-01T07:58)"
+
+    def test_same_text_missions_finish_their_own_project(self, tmp_path):
+        """Regression: finishing alpha must not move beta to Done."""
+        from app.missions import extract_project_tag, parse_sections
+        from app.run import _start_mission_in_file, _update_mission_in_file
+
+        missions = tmp_path / "instance" / "missions.md"
+        missions.parent.mkdir(parents=True)
+        missions.write_text(self.SAME_TEXT_QUEUE)
+        instance = str(missions.parent)
+
+        assert _start_mission_in_file(instance, self.SAME_TEXT_TITLE, "alpha") is True
+        assert _update_mission_in_file(
+            instance, self.SAME_TEXT_TITLE, project_name="alpha",
+        ) is True
+
+        sections = parse_sections(missions.read_text())
+        assert [extract_project_tag(m) for m in sections["done"]] == ["alpha"]
+        assert [extract_project_tag(m) for m in sections["pending"]] == ["beta"]
+
+    def test_failure_before_start_fails_its_own_project(self, tmp_path):
+        """A git-prep failure finalizes a Pending mission: it must be the right one."""
+        from app.missions import extract_project_tag, parse_sections
+        from app.run import _update_mission_in_file
+
+        missions = tmp_path / "instance" / "missions.md"
+        missions.parent.mkdir(parents=True)
+        missions.write_text(self.SAME_TEXT_QUEUE)
+
+        assert _update_mission_in_file(
+            str(missions.parent), self.SAME_TEXT_TITLE, failed=True, project_name="beta",
+        ) is True
+
+        sections = parse_sections(missions.read_text())
+        assert [extract_project_tag(m) for m in sections["failed"]] == ["beta"]
+        assert [extract_project_tag(m) for m in sections["pending"]] == ["alpha"]
+
     def test_finds_original_title_in_progress(self, tmp_path):
         """The original (untranslated) title must match the In Progress line."""
         from app.run import _update_mission_in_file
@@ -8481,7 +8530,8 @@ class TestRunIterationPaths:
             result = self._call(tmp_path, count=1)
             assert result is False
             mock_update.assert_called_once_with(
-                str(Path(tmp_path) / "instance"), title, failed=True
+                str(Path(tmp_path) / "instance"), title, failed=True,
+                project_name="testproj",
             )
             # Notification sent about the failure
             mocks["_notify"].assert_called_once()
@@ -8499,7 +8549,8 @@ class TestRunIterationPaths:
             result = self._call(tmp_path, count=1)
             assert result is False
             mock_update.assert_called_once_with(
-                str(Path(tmp_path) / "instance"), title, failed=True
+                str(Path(tmp_path) / "instance"), title, failed=True,
+                project_name="testproj",
             )
             mocks["_notify"].assert_called_once()
             assert "Git prep error" in mocks["_notify"].call_args[0][1]

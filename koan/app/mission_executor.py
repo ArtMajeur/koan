@@ -947,7 +947,9 @@ def _run_iteration(
         # Without this, the same mission gets picked every iteration,
         # causing a retry loop until MAX_CONSECUTIVE_ERRORS triggers pause.
         if mission_title:
-            _run._update_mission_in_file(instance, mission_title, failed=True)
+            _run._update_mission_in_file(
+                instance, mission_title, failed=True, project_name=project_name,
+            )
             _fail_icon = _run._mission_fail_icon(mission_title)
             _run._notify(instance, f"{_fail_icon} Mission failed: {plan.get('error', mission_title)}")
             _run._commit_instance(instance)
@@ -1064,7 +1066,7 @@ def _run_iteration(
                 log("mission", f"Skipping repeated mission (3+ attempts): {mission_title[:60]}")
                 moved = _run._update_mission_in_file(
                     instance, mission_title, failed=True,
-                    cause_tag="repeated-3x",
+                    cause_tag="repeated-3x", project_name=project_name,
                 )
                 if moved:
                     _run._notify(instance, f"⚠️ Mission ran 3+ times without clearing, moved to Failed: {mission_title[:60]}")
@@ -1144,7 +1146,9 @@ def _run_iteration(
             if not prep.success:
                 log("error", f"Git prep failed for {project_name}: {prep.error}")
                 if mission_title:
-                    _run._update_mission_in_file(instance, mission_title, failed=True)
+                    _run._update_mission_in_file(
+                        instance, mission_title, failed=True, project_name=project_name,
+                    )
                     _gp_icon = _run._mission_fail_icon(mission_title)
                     _run._notify(instance, f"{_gp_icon} [{project_name}] Git prep failed, aborting mission: {mission_title[:60]}")
                 return False  # abort — branch state is unreliable
@@ -1153,7 +1157,9 @@ def _run_iteration(
         except Exception as e:
             log("error", f"Git prep error for {project_name}: {e}\n{traceback.format_exc()}")
             if mission_title:
-                _run._update_mission_in_file(instance, mission_title, failed=True)
+                _run._update_mission_in_file(
+                    instance, mission_title, failed=True, project_name=project_name,
+                )
                 _gp_icon = _run._mission_fail_icon(mission_title)
                 _run._notify(instance, f"{_gp_icon} [{project_name}] Git prep error, aborting mission: {mission_title[:60]}")
             return False  # abort — branch state is unreliable
@@ -1446,7 +1452,10 @@ def _run_iteration(
             except RuntimeError as e:
                 log("error", f"[devcontainer] setup failed for '{project_name}': {e}")
                 if original_mission_title:
-                    _run._update_mission_in_file(instance, original_mission_title, failed=True)
+                    _run._update_mission_in_file(
+                        instance, original_mission_title, failed=True,
+                        project_name=project_name,
+                    )
                     _run._notify(instance, f"{_run._mission_fail_icon(original_mission_title)} [{project_name}] Devcontainer setup failed: {e}")
                 return False
             cmd = _dc.wrap_command(

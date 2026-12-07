@@ -3236,7 +3236,7 @@ def _start_mission_in_file(instance: str, mission_title: str, project_name: str 
 
         def _transform(content: str) -> str:
             stale_flushed[:] = parse_sections(content).get("in_progress", [])
-            return start_mission(content, mission_title)
+            return start_mission(content, mission_title, project_name)
 
         after = modify_missions_file(missions_path, _transform)
         in_progress = parse_sections(after).get("in_progress", [])
@@ -3318,12 +3318,18 @@ def _update_mission_in_file(
     *,
     failed: bool = False,
     cause_tag: str = "",
+    project_name: str = "",
 ) -> bool:
-    """Move mission from Pending/In Progress to Done/Failed via locked write.
+    """Move mission from In Progress/Pending to Done/Failed via locked write.
 
     *cause_tag* is only honored when *failed* is True; it is appended to
     the missions.md entry (e.g. ``[stagnation]``) so the failure reason
     is visible without digging through journals.
+
+    *project_name* must be the project the mission ran on. The mission
+    title carries no ``[project:X]`` tag, so without it a finishing
+    mission could move another project's queued mission with the same
+    text (a recurring skill scheduled on several projects).
 
     Returns True if the mission was actually moved, False otherwise (e.g.
     the mission text could not be matched in Pending/In Progress). A False
@@ -3352,12 +3358,15 @@ def _update_mission_in_file(
             def transform(content):
                 new_content, ok = fail_mission_checked(
                     content, mission_title, cause_tag=cause_tag,
+                    project_name=project_name,
                 )
                 found[0] = ok
                 return new_content
         else:
             def transform(content):
-                new_content, ok = complete_mission_checked(content, mission_title)
+                new_content, ok = complete_mission_checked(
+                    content, mission_title, project_name=project_name,
+                )
                 found[0] = ok
                 return new_content
 
@@ -3624,6 +3633,7 @@ def _finalize_mission(
 
     _update_mission_in_file(
         instance, mission_title, failed=failed, cause_tag=cause_tag,
+        project_name=project_name,
     )
     # Lower the GitHub "Running" indicator now that the mission has reached a
     # terminal state. The stagnation-requeue path returns early above (mission

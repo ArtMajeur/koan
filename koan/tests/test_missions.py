@@ -2153,8 +2153,12 @@ class TestCompleteMissionFromInProgress:
         assert len(sections["in_progress"]) == 0
         assert len(sections["done"]) == 1
 
-    def test_prefers_pending_over_in_progress(self):
-        """If mission exists in BOTH sections (edge case), prefer Pending."""
+    def test_prefers_in_progress_over_pending(self):
+        """If mission exists in BOTH sections, the running one finishes.
+
+        The Pending copy is a later run queued with the same text. Moving it
+        instead would mark a mission Done that never ran.
+        """
         content = (
             "# Missions\n\n"
             "## Pending\n\n"
@@ -2165,9 +2169,8 @@ class TestCompleteMissionFromInProgress:
         )
         result = complete_mission(content, "/plan Add dark mode")
         sections = parse_sections(result)
-        # Should remove from Pending first
-        assert len(sections["pending"]) == 0
-        assert len(sections["in_progress"]) == 1
+        assert len(sections["pending"]) == 1
+        assert len(sections["in_progress"]) == 0
         assert len(sections["done"]) == 1
 
 
@@ -3916,3 +3919,111 @@ class TestIsDuplicateMission:
         )
         new_entry = "- [project:koan] /rebase https://github.com/owner/repo/pull/10"
         assert is_duplicate_mission(content, new_entry) is False
+
+
+# ---------------------------------------------------------------------------
+# Same mission text queued for two projects
+# ---------------------------------------------------------------------------
+
+class TestSameTextAcrossProjects:
+    """A mission must not finalize another project's mission with the same text.
+
+    A recurring skill scheduled on several projects queues identical text,
+    with only the ``[project:X]`` tag to tell the lines apart. The picker
+    strips that tag from the title, so the lifecycle transforms receive
+    the same needle for every copy.
+    """
+
+    TITLE = "[daily] /security_check ⏳(2026-12-01T07:58)"
+
+    @staticmethod
+    def _queue(pending="", in_progress=""):
+        return (
+            "## Pending\n\n" + pending + "\n"
+            "## In Progress\n\n" + in_progress + "\n"
+            "## Done\n\n"
+            "## Failed\n"
+        )
+
+    @staticmethod
+    def _projects(content, section):
+        return [extract_project_tag(item) for item in parse_sections(content)[section]]
+
+    def _both_pending(self):
+        return self._queue(pending=(
+            f"- [project:alpha] {self.TITLE}\n"
+            f"- [project:beta] {self.TITLE}\n"
+        ))
+
+    def test_issue_repro_completes_the_picked_project(self):
+        from app.pick_mission import fallback_extract
+
+        content = self._both_pending()
+        project, title = fallback_extract(content, "")
+        assert project == "alpha"
+
+        content = start_mission(content, title, project_name=project)
+        content, found = complete_mission_checked(content, title, project_name=project)
+
+        assert found is True
+        assert self._projects(content, "done") == ["alpha"]
+        assert self._projects(content, "pending") == ["beta"]
+        assert self._projects(content, "in_progress") == []
+
+    def test_completion_prefers_in_progress_over_pending(self):
+        """Without a project, the running mission still wins over a queued twin."""
+        content = self._queue(
+            pending=f"- [project:alpha] {self.TITLE}\n",
+            in_progress=f"- [project:beta] {self.TITLE} ▶(2026-12-01T08:03)\n",
+        )
+
+        content, found = complete_mission_checked(content, self.TITLE)
+
+        assert found is True
+        assert self._projects(content, "done") == ["beta"]
+        assert self._projects(content, "pending") == ["alpha"]
+
+    def test_failure_prefers_in_progress_over_pending(self):
+        content = self._queue(
+            pending=f"- [project:beta] {self.TITLE}\n",
+            in_progress=f"- [project:alpha] {self.TITLE} ▶(2026-12-01T08:03)\n",
+        )
+
+        content, found = fail_mission_checked(content, self.TITLE, project_name="alpha")
+
+        assert found is True
+        assert self._projects(content, "failed") == ["alpha"]
+        assert self._projects(content, "pending") == ["beta"]
+
+    def test_failure_before_start_moves_the_matching_pending_line(self):
+        """A mission can fail before it starts (e.g. git prep); it is still in Pending."""
+        content = self._both_pending()
+
+        content, found = fail_mission_checked(content, self.TITLE, project_name="beta")
+
+        assert found is True
+        assert self._projects(content, "failed") == ["beta"]
+        assert self._projects(content, "pending") == ["alpha"]
+
+    def test_start_moves_the_matching_project(self):
+        content = start_mission(self._both_pending(), self.TITLE, project_name="beta")
+
+        assert self._projects(content, "in_progress") == ["beta"]
+        assert self._projects(content, "pending") == ["alpha"]
+
+    def test_project_match_ignores_case(self):
+        """The loop passes the canonical project name, which can differ in case."""
+        content = start_mission(self._both_pending(), self.TITLE, project_name="Beta")
+
+        assert self._projects(content, "in_progress") == ["beta"]
+
+    def test_unmatched_project_falls_back_to_first_text_match(self):
+        """An alias tag (e.g. [project:kn] for koan) never equals the canonical name.
+
+        The mission must still start, as it did before the project was passed.
+        """
+        content = self._queue(pending=f"- [project:kn] {self.TITLE}\n")
+
+        content = start_mission(content, self.TITLE, project_name="koan")
+
+        assert self._projects(content, "in_progress") == ["kn"]

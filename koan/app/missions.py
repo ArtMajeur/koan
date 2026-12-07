@@ -1067,9 +1067,13 @@ def _remove_pending_by_text(
 
 
 def _remove_item_by_text(
-    content: str, needle: str, section_key: str,
+    content: str, needle: str, section_key: str, project_name: str = "",
 ) -> Optional[Tuple[str, str]]:
     """Remove the first ``- `` item containing *needle* from the given section.
+
+    When *project_name* is set, only items whose project tag names that
+    project (case-insensitive) can match. Untagged items count as project
+    ``default``.
 
     Returns ``(updated_content, removed_text)`` or ``None`` when no match.
     """
@@ -1108,20 +1112,50 @@ def _remove_item_by_text(
         # Strip [complexity:X] tags before comparing — these may have been
         # inserted after the needle was captured by the mission picker.
         comparable = re.sub(r"\s+", " ", _COMPLEXITY_TAG_RE.sub("", stripped))
-        if line_needle in comparable:
-            return _splice_pending_item(lines, i, _find_item_extent(lines, i, end))
+        if line_needle not in comparable:
+            continue
+        if project_name and extract_project_tag(stripped).lower() != project_name.lower():
+            continue
+        return _splice_pending_item(lines, i, _find_item_extent(lines, i, end))
 
+    return None
+
+
+def _remove_first_match(
+    content: str, needle: str, section_keys: Tuple[str, ...], project_name: str = "",
+) -> Optional[Tuple[str, str]]:
+    """Remove the first item matching *needle*, scanning *section_keys* in order.
+
+    The picker strips ``[project:X]`` from the mission title, so the needle
+    alone cannot tell apart the same recurring skill queued for two projects.
+    When *project_name* is set, a first pass only accepts items tagged for
+    that project. A second, text-only pass is the fallback: the agent loop
+    passes the canonical project name, and an alias tag (``[project:kn]``
+    for ``koan``) never equals it.
+
+    Returns ``(updated_content, removed_text)`` or ``None`` when no match.
+    """
+    for wanted in dict.fromkeys((project_name, "")):
+        for key in section_keys:
+            result = _remove_item_by_text(content, needle, key, project_name=wanted)
+            if result is not None:
+                return result
     return None
 
 
 def _move_pending_to_section(
     content: str, mission_text: str, section_key: str, marker: str, header: str,
-    cause_tag: str = "",
+    cause_tag: str = "", project_name: str = "",
 ) -> tuple[str, bool]:
-    """Move a mission from Pending (or In Progress) to a target section.
+    """Move a mission from In Progress (or Pending) to a target section.
 
     Shared implementation for complete_mission() and fail_mission().
-    Searches Pending first, then falls back to In Progress.
+    Searches In Progress first, then falls back to Pending. The mission
+    that finishes is In Progress by construction. A queued mission with
+    the same text (another project's run of the same recurring skill)
+    must stay in Pending. Pending is only the fallback for a mission
+    that fails before it starts. *project_name* narrows the match to
+    that project's line, see :func:`_remove_first_match`.
 
     When *cause_tag* is a non-empty string, it is appended in square
     brackets after the timestamp — e.g. ``❌ (2026-04-19 03:45) [stagnation]``.
@@ -1137,9 +1171,9 @@ def _move_pending_to_section(
         make reliably once unrelated side effects (e.g. history pruning) ran.
     """
     needle = mission_text.strip()
-    result = _remove_pending_by_text(content, needle)
-    if result is None:
-        result = _remove_item_by_text(content, needle, "in_progress")
+    result = _remove_first_match(
+        content, needle, ("in_progress", "pending"), project_name,
+    )
     if result is None:
         # Normalize even on the not-found path so callers receive content of
         # the same shape (collapsed blank-line runs, no trailing whitespace)
@@ -1238,7 +1272,7 @@ def _flush_abandoned_in_progress(content: str, needle: str) -> str:
     return normalize_content(updated + f"\n## Failed\n\n{entry}\n")
 
 
-def start_mission(content: str, mission_text: str) -> str:
+def start_mission(content: str, mission_text: str, project_name: str = "") -> str:
     """Move a mission from Pending to In Progress with a started timestamp.
 
     Used at the beginning of mission execution to mark it as active.
@@ -1247,10 +1281,13 @@ def start_mission(content: str, mission_text: str) -> str:
     Under normal operation In Progress is empty here because recover.py
     handles stale entries at startup; this is a fallback safety net.
 
+    *project_name* selects that project's line when several pending
+    missions share the same text, see :func:`_remove_first_match`.
+
     Returns content unchanged if the mission is not found in Pending.
     """
     needle = mission_text.strip()
-    result = _remove_pending_by_text(content, needle)
+    result = _remove_first_match(content, needle, ("pending",), project_name)
     if result is None:
         return content
 
@@ -1287,7 +1324,9 @@ def start_mission(content: str, mission_text: str) -> str:
     return normalize_content(updated + f"\n## In Progress\n\n{entry}\n")
 
 
-def complete_mission_checked(content: str, mission_text: str) -> tuple[str, bool]:
+def complete_mission_checked(
+    content: str, mission_text: str, project_name: str = "",
+) -> tuple[str, bool]:
     """Move a mission to Done, reporting whether it was found.
 
     Same behaviour as :func:`complete_mission` but returns a
@@ -1298,13 +1337,15 @@ def complete_mission_checked(content: str, mission_text: str) -> tuple[str, bool
     """
     from app.security_audit import MISSION_COMPLETE, log_event
     log_event(MISSION_COMPLETE, details={"mission": mission_text})
-    return _move_pending_to_section(content, mission_text, "done", "\u2705", "Done")
+    return _move_pending_to_section(
+        content, mission_text, "done", "\u2705", "Done", project_name=project_name,
+    )
 
 
-def complete_mission(content: str, mission_text: str) -> str:
-    """Move a mission from Pending (or In Progress) to Done with a timestamp.
+def complete_mission(content: str, mission_text: str, project_name: str = "") -> str:
+    """Move a mission from In Progress (or Pending) to Done with a timestamp.
 
-    Searches Pending first, then In Progress.
+    Searches In Progress first, then Pending.
 
     Returns:
         Updated content string. Returns original content unchanged if
@@ -1312,11 +1353,11 @@ def complete_mission(content: str, mission_text: str) -> str:
         :func:`complete_mission_checked` when you need to know which case
         occurred.
     """
-    return complete_mission_checked(content, mission_text)[0]
+    return complete_mission_checked(content, mission_text, project_name)[0]
 
 
 def fail_mission_checked(
-    content: str, mission_text: str, cause_tag: str = "",
+    content: str, mission_text: str, cause_tag: str = "", project_name: str = "",
 ) -> tuple[str, bool]:
     """Move a mission to Failed, reporting whether it was found.
 
@@ -1328,15 +1369,17 @@ def fail_mission_checked(
     log_event(MISSION_FAIL, details={"mission": mission_text, "cause_tag": cause_tag})
     return _move_pending_to_section(
         content, mission_text, "failed", "\u274c", "Failed",
-        cause_tag=cause_tag,
+        cause_tag=cause_tag, project_name=project_name,
     )
 
 
-def fail_mission(content: str, mission_text: str, cause_tag: str = "") -> str:
-    """Move a mission from Pending (or In Progress) to Failed with a timestamp.
+def fail_mission(
+    content: str, mission_text: str, cause_tag: str = "", project_name: str = "",
+) -> str:
+    """Move a mission from In Progress (or Pending) to Failed with a timestamp.
 
     Same pattern as complete_mission() but moves to ## Failed instead of ## Done.
-    Searches Pending first, then In Progress.
+    Searches In Progress first, then Pending.
 
     When *cause_tag* is supplied (e.g. ``"stagnation"``), it is appended
     in square brackets after the failure timestamp so operators can tell
@@ -1345,7 +1388,9 @@ def fail_mission(content: str, mission_text: str, cause_tag: str = "") -> str:
     Returns content unchanged if the mission is not found in either section.
     Use :func:`fail_mission_checked` when you need to know which case occurred.
     """
-    return fail_mission_checked(content, mission_text, cause_tag=cause_tag)[0]
+    return fail_mission_checked(
+        content, mission_text, cause_tag=cause_tag, project_name=project_name,
+    )[0]
 
 
 def requeue_mission(content: str, mission_text: str, append_tag: str = "") -> str:
