@@ -4,7 +4,7 @@ title: "Skill Spec — orphans"
 description: "Documents the `/orphans` skill that rebases and opens draft PRs for unmerged, PR-less branches, with commit-derived (non-LLM) PR titles/descriptions and per-branch error isolation."
 tags: [skill]
 created: 2026-07-01
-updated: 2026-07-01
+updated: 2026-12-07
 ---
 
 # Skill Spec — `orphans`
@@ -69,6 +69,8 @@ message is always preserved in the body.
 - Title/body must never depend on an LLM; commit messages are the source of truth.
 - Title length is capped (`PR_TITLE_MAX_LEN`, 200) so recovery never fails on an over-long subject.
 - `git fetch --prune` runs before detection so stale refs don't mask orphans.
+- A local branch whose upstream is gone after that prune is not an orphan. Recovery never
+  re-pushes a branch that a human deleted on the remote.
 
 ## Integration hooks
 

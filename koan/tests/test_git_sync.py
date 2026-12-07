@@ -1128,6 +1128,86 @@ class TestGetOrphanBranches:
         assert orphans == ["koan/orphan"]
 
 
+def _git(cwd, *args):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def _commit_branch(repo, branch):
+    """Create *branch* from main with one commit that main does not have."""
+    _git(repo, "checkout", "-q", "-b", branch, "main")
+    (repo / f"{branch.replace('/', '_')}.txt").write_text(branch)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", f"work on {branch}")
+    _git(repo, "checkout", "-q", "main")
+
+
+@pytest.fixture
+def clone_with_origin(tmp_path):
+    """A clone whose ``origin`` is a local bare repo with ``main`` pushed."""
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    repo = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(origin), str(repo))
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test")
+    _git(repo, "checkout", "-q", "-b", "main")
+    (repo / "README").write_text("base")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    _git(repo, "push", "-q", "-u", "origin", "main")
+    return repo
+
+
+class TestOrphansSkipGoneUpstream:
+    """A local branch whose remote branch was deleted is not an orphan."""
+
+    def _orphans(self, repo):
+        _git(repo, "fetch", "-q", "--prune")
+        with patch(_RUN_GH_PATH, return_value="[]"):
+            return _sync(project_path=str(repo)).get_orphan_branches()
+
+    def test_deleted_remote_branch_is_not_reported(self, clone_with_origin):
+        repo = clone_with_origin
+        _commit_branch(repo, "koan/abandoned")
+        _git(repo, "push", "-q", "-u", "origin", "koan/abandoned")
+        _git(repo, "push", "-q", "origin", "--delete", "koan/abandoned")
+        assert self._orphans(repo) == []
+
+    def test_never_pushed_branch_is_still_reported(self, clone_with_origin):
+        repo = clone_with_origin
+        _commit_branch(repo, "koan/local-only")
+        assert self._orphans(repo) == ["koan/local-only"]
+
+    def test_pushed_branch_without_pr_is_still_reported(self, clone_with_origin):
+        repo = clone_with_origin
+        _commit_branch(repo, "koan/pushed")
+        _git(repo, "push", "-q", "-u", "origin", "koan/pushed")
+        assert self._orphans(repo) == ["koan/pushed"]
+
+    def test_gone_upstream_but_still_on_origin_is_reported(
+        self, clone_with_origin, tmp_path,
+    ):
+        """Upstream on another remote is gone, but origin still has the branch."""
+        repo = clone_with_origin
+        fork = tmp_path / "fork.git"
+        _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(fork))
+        _git(repo, "remote", "add", "fork", str(fork))
+        _commit_branch(repo, "koan/both")
+        _git(repo, "push", "-q", "origin", "koan/both")
+        _git(repo, "push", "-q", "-u", "fork", "koan/both")
+        _git(repo, "push", "-q", "fork", "--delete", "koan/both")
+        _git(repo, "fetch", "-q", "--prune", "fork")
+        assert self._orphans(repo) == ["koan/both"]
+
+    def test_git_failure_keeps_reporting(self):
+        """If the upstream check fails, detection falls back to old behavior."""
+        sync = _sync()
+        with patch("app.git_sync._run_git_core", return_value=(1, "", "boom")), \
+             patch.object(sync, "get_unmerged_branches", return_value=["koan/x"]), \
+             patch(_RUN_GH_PATH, return_value="[]"):
+            assert sync.get_orphan_branches() == ["koan/x"]
+
+
 class TestBuildSyncReportThrottle:
     """Tests for 24h-throttled cleanup in build_sync_report."""
 
