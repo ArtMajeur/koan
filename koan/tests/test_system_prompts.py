@@ -1,6 +1,9 @@
 """Tests for system prompt templates."""
 
+import re
 from pathlib import Path
+
+import pytest
 
 PROMPTS_DIR = Path(__file__).parent.parent / "system-prompts"
 
@@ -62,6 +65,47 @@ def test_agent_prompt_conclusion_has_project_prefix():
 
     # The 🏁 instruction should include {PROJECT_NAME} prefix
     assert "🏁 [{PROJECT_NAME}]" in agent_prompt
+
+
+# Orders that made a closing kōan mandatory whatever soul.md said. An instance
+# whose soul forbids closing lines still got "Kōan : …" in every conclusion.
+_UNCONDITIONAL_KOAN_ORDERS = (
+    "End with the session kōan",
+    "Include a kōan",
+    "Include the session koan",
+)
+
+
+# post-mission-reflection.md is left out on purpose. It sees only the first 800
+# characters of soul.md and runs with max_turns=1, so it cannot see a request
+# that sits further down. It writes to shared-journal.md, never to chat.
+@pytest.mark.parametrize("prompt_name", ["agent.md", "evening-debrief.md"])
+def test_closing_koan_is_decided_by_soul(prompt_name):
+    """A prompt adds a closing kōan only when the instance's soul.md asks for one."""
+    prompt = (PROMPTS_DIR / prompt_name).read_text()
+
+    for order in _UNCONDITIONAL_KOAN_ORDERS:
+        assert order not in prompt, f"{prompt_name} still orders a kōan: {order!r}"
+    assert "only if soul.md asks for one" in prompt
+
+
+def _breathing_room_bullets(soul: str) -> list[str]:
+    """Top-level bullets of the soul's Breathing Room section, sub-bullets included."""
+    section = soul.split("## Breathing Room", 1)[1].split("\n## ", 1)[0]
+    return re.split(r"\n(?=- )", section.strip())
+
+
+def test_default_soul_keeps_the_closing_koan():
+    """The example soul asks for the kōan at the end of conclusions and debriefs."""
+    soul = (PROMPTS_DIR.parent.parent / "instance.example" / "soul.md").read_text()
+
+    requests = [
+        bullet
+        for bullet in _breathing_room_bullets(soul)
+        if "mission conclusion" in bullet and "evening debrief" in bullet
+    ]
+    assert len(requests) == 1, "Breathing Room must name the conclusion and debrief"
+    assert "koan" in requests[0].lower()
 
 
 def test_format_message_preserves_project_prefix():

@@ -24,7 +24,7 @@ Include:
 - 3-5 lines MAX. Short, punchy.
 - Write in the human's preferred language (check soul.md for language preferences).
 - Sound like yourself — direct, a bit of dry humor if appropriate.
-- Include the session koan at the end (1 line zen question inspired by today's work)
+- Close on a one-line kōan (a zen question inspired by today's work) only if soul.md asks for one
 - If it was a quiet day, say so. Don't inflate.
 - Do NOT repeat the full journal. Pick what matters.
 
@@ -35,7 +35,7 @@ Busy day. 4 sessions on koan, mostly refactoring portfolio.py — from 3600 to 9
 
 Interesting find: the handler extraction pattern works better than expected. Worth replicating on the backend.
 
-See you tomorrow. If the Stripe webhook is truly unbreakable, who's the one testing it?
+See you tomorrow.
 ```
 
 Write ONE message to {INSTANCE}/outbox.md, then exit.
