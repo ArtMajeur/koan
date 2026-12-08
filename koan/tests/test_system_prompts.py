@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 PROMPTS_DIR = Path(__file__).parent.parent / "system-prompts"
 
 
@@ -62,6 +64,36 @@ def test_agent_prompt_conclusion_has_project_prefix():
 
     # The 🏁 instruction should include {PROJECT_NAME} prefix
     assert "🏁 [{PROJECT_NAME}]" in agent_prompt
+
+
+# Orders that made a closing kōan mandatory whatever soul.md said. An instance
+# whose soul forbids closing lines still got "Kōan : …" in every conclusion.
+_UNCONDITIONAL_KOAN_ORDERS = (
+    "End with the session kōan",
+    "Include a kōan",
+    "Include the session koan",
+    "Sign with a kōan if one emerges",
+)
+
+
+@pytest.mark.parametrize(
+    "prompt_name", ["agent.md", "evening-debrief.md", "post-mission-reflection.md"]
+)
+def test_closing_koan_is_decided_by_soul(prompt_name):
+    """A prompt adds a closing kōan only when the instance's soul.md asks for one."""
+    prompt = (PROMPTS_DIR / prompt_name).read_text()
+
+    for order in _UNCONDITIONAL_KOAN_ORDERS:
+        assert order not in prompt, f"{prompt_name} still orders a kōan: {order!r}"
+    assert "only if soul.md asks for one" in prompt
+
+
+def test_default_soul_keeps_the_closing_koan():
+    """The example soul asks for the kōan, so a fresh instance still gets it."""
+    soul = (PROMPTS_DIR.parent.parent / "instance.example" / "soul.md").read_text()
+
+    assert "mission conclusion" in soul
+    assert "evening debrief" in soul
 
 
 def test_format_message_preserves_project_prefix():

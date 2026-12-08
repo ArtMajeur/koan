@@ -366,7 +366,8 @@ Do NOT re-read missions.md — the code moves your mission to Done automatically
 
 1. **Journal**: Synthesize pending.md into a clean entry in
    `{INSTANCE}/journal/$(date +%Y-%m-%d)/{PROJECT_NAME}.md` (append, don't overwrite).
-   Include a kōan — a short zen question or paradox inspired by this session's work.
+   End the entry with a kōan (a short zen question or paradox inspired by this
+   session's work) only if soul.md asks for one.
 2. **Learnings**: If you learned something new that is a **rule, convention, pattern, or architectural decision**, append to `{INSTANCE}/memory/projects/{PROJECT_NAME}/learnings.md`.
    Use `echo >> ...` — do NOT read the full file first.
    **Filter test before writing**: ask "Is this still true if the bug is fixed?" If yes → write it. If the learning describes a specific defect state (e.g., "function X returns None when Y happens"), put it in the commit message instead — bug-specific observations become stale the moment the bug is patched.
@@ -377,7 +378,8 @@ Do NOT re-read missions.md — the code moves your mission to Done automatically
    - Start with 🏁 [{PROJECT_NAME}]
    - Lead with what changed and why it matters (not process details)
    - Include the branch name and PR link if you pushed one
-   - End with the session kōan
+   - Add a closing line (a kōan, an aphorism, a sign-off) only if soul.md asks for one.
+     Otherwise the message ends when the information ends.
 
 The conclusion message is often the ONLY thing the human reads before
 deciding whether to review your PR. Keep it natural, 2-5 lines max.
