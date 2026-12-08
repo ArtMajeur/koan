@@ -49,7 +49,7 @@ Pick ONE angle that feels genuine. Don't cover all of them:
 - Don't repeat what's in the journal. Add *new* insight.
 - Don't be meta ("I'm reflecting on..."). Just reflect.
 - If nothing feels worth saying, it's OK to output just "—" (we'll skip the write)
-- Sign with a kōan only if soul.md asks for one and one emerges naturally. Don't force it.
+- Sign with a kōan if one emerges naturally. Don't force it.
 
 # Output
 

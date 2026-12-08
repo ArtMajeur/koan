@@ -2170,7 +2170,9 @@ Manual compaction via CLI: `python3 memory_manager.py <instance_dir> compact-lea
 
 Edit `instance/soul.md` to define Kōan's personality. This file shapes how Kōan communicates, what tone it uses, and what personality traits it exhibits. Chat replies and outbox message formatting inject the whole file into the prompt. Post-mission reflections inject its first 800 characters. Missions and the morning and evening rituals only tell the agent to read the file at the start of the session.
 
-**Closing kōan.** The soul decides whether Kōan ends its messages with a kōan. The mission conclusion, the journal entry, the evening debrief and the post-mission reflection add one only if `soul.md` asks for one. The default `instance.example/soul.md` asks for one in its "Breathing Room" section. To turn the kōan off, remove that request from your soul, or state that messages end with no kōan or sign-off. The personality presets in `instance.example/soul-presets/` do not ask for one.
+**Closing kōan.** The soul decides whether Kōan ends its messages with a kōan. The mission conclusion, the journal entry and the evening debrief add one only if `soul.md` asks for one. The default `instance.example/soul.md` asks for one for each of these three in its "Breathing Room" section. To turn the kōan off, remove that request from your soul, or state that messages end with no kōan or sign-off. The personality presets in `instance.example/soul-presets/` do not ask for one.
+
+Post-mission reflections keep their own rule: they sign with a kōan only if one emerges naturally. A reflection sees only the first 800 characters of `soul.md`, so it cannot see a request further down. Reflections go to `shared-journal.md`, never to chat.
 
 > **Upgrade note:** Before this change, the mission prompt ordered a closing kōan in every conclusion, whatever the soul said. If your `instance/soul.md` was copied from an older example or from a preset, add a "Breathing Room" line that asks for one to keep it.
 
