@@ -274,6 +274,30 @@ class TestEntrypoint:
         assert "[program:heartbeat]" in conf
         assert "koan-heartbeat" in conf
 
+    def test_supervisord_conf_has_api_program(self):
+        """The REST API needs its own program: in the image nothing else starts it
+        (pid_manager.start_all never runs under supervisord)."""
+        conf = (REPO_ROOT / "koan" / "docker" / "supervisord.conf").read_text()
+        assert "[program:api]" in conf
+        assert "command=/app/koan/docker/api-supervised.sh" in conf
+        # api.log is the server's own audit log — supervisord must not write there.
+        assert "stdout_logfile=/app/logs/api.log" not in conf
+
+    def test_api_launcher_is_executable_and_valid(self):
+        launcher = REPO_ROOT / "koan" / "docker" / "api-supervised.sh"
+        assert launcher.exists()
+        assert os.access(launcher, os.X_OK), "api-supervised.sh must be executable"
+        result = subprocess.run(["sh", "-n", str(launcher)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+
+    def test_api_launcher_uses_the_shared_gate(self):
+        """Same gate as pid_manager._is_api_enabled: config flag + Railway token."""
+        body = (REPO_ROOT / "koan" / "docker" / "api-supervised.sh").read_text()
+        assert "api_allowed()" in body
+        assert "is_api_enabled()" in body
+        assert "exec sleep infinity" in body
+        assert "app/api/server.py" in body
+
     def test_supervised_run_wrapper_has_restart_delay(self):
         """supervised-run.sh wrapper should delay restarts after crash."""
         wrapper = REPO_ROOT / "koan" / "docker" / "supervised-run.sh"

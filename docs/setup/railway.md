@@ -109,6 +109,20 @@ function at all, so its presence is the explicit opt-in. This is enforced by
 `railway.api_allowed()` inside `pid_manager._is_api_enabled`. Off Railway the
 gate is inert and `api.enabled: true` in `config.yaml` alone decides.
 
+In the container the processes are started by supervisord, not by that
+launcher, so the image runs the API as the supervisord `api` program
+(`docker/api-supervised.sh`). It applies the same gate and idles with
+`sleep infinity` while the gate is closed; after opening it, run
+`supervisorctl restart api` or redeploy (setting a service variable redeploys
+anyway). To call the API from outside:
+
+1. set `api.host: "0.0.0.0"` in `config.yaml` (the default `127.0.0.1` is
+   unreachable from Railway's edge);
+2. add a second domain targeting the API port: `railway domain -s koan -p 8420`.
+
+Its stdout goes to `logs/api-server.log`; the per-request audit log stays in
+`logs/api.log`.
+
 The API also defaults to **2** waitress worker threads (`api.threads`), down from
 8, to keep its resident footprint small on memory-constrained hosts.
 
