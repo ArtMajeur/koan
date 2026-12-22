@@ -271,7 +271,9 @@ You should see in the logs:
 
 When a command (`/fix`, `!rebase`, `/plan`, `!review`, …) or a plain
 mission is queued, Kōan acknowledges it with a ✅ **reaction** on the original
-message on platforms that support reactions. A brief "Queuing…" status is shown
+message on platforms that support reactions. `/mission` itself is the
+exception: its handler returns the acknowledgement as text, so it always gets
+the "✅ Mission received …" reply, in a thread on Slack. A brief "Queuing…" status is shown
 while the acknowledgement settles.
 
 On **Slack** the reaction is a complete acknowledgement, so it *replaces* the
@@ -318,9 +320,16 @@ Restart the bridge after changing the list.
 
 Use a separate app or webhook for the job, not Kōan's own app. To find the bot
 ID, have the job post once and read `bot_id` on the message (for example with
-`conversations.history`). The ✅ reaction described above lands on the job's
-message, so the job can confirm with `reactions.get` (scope `reactions:read`)
-that Kōan queued it.
+`auth.test` on the job's token, or `conversations.history`).
+
+Kōan confirms with a reply in the thread of the job's message, not with a
+reaction: "✅ Mission received (priority) (project: name): …" for `--now`,
+"✅ Mission received (project: name): …" otherwise. To check it, the job
+reads the thread with `conversations.replies` (scope `groups:history` in a
+private channel, `channels:history` in a public one) and looks for a reply
+from Kōan's bot. A message posted while the bridge restarts was redelivered by
+Slack once the bridge reconnected, about a minute later, in testing; do not
+count on that for a longer outage, and post again when no reply comes.
 
 The mission runs with the normal mission tools (`tools.mission`), and the
 `/mission` path does not run the prompt guard. Build the text from values the
