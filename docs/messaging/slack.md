@@ -299,6 +299,34 @@ Per-platform matrix:
 | Telegram | ✅ reaction via `setMessageReaction` *plus* the full text reply |
 | Matrix / unconfigured | Text reply ("Mission received/queued: …") |
 
+## Letting an alerting bot queue missions
+
+Kōan ignores messages from bots, including incoming webhooks, so other
+integrations in the channel can never drive it. To let one external job (an
+alerting script, a detector) wake Kōan, list its bot ID:
+
+```bash
+KOAN_SLACK_TRUSTED_BOT_IDS=B0123ABCD          # comma-separated for several
+```
+
+A listed bot can send **only** `/mission` (or `!mission`) in the configured
+channel. `/mission --now [project:name] <description>` puts the mission at the
+top of the queue, exactly like a human's `--now` or the REST API's
+`"urgent": true`. Everything else a listed bot posts is still ignored: chat,
+other commands, edits. Kōan's own bot ID is never trusted, even if listed.
+Restart the bridge after changing the list.
+
+Use a separate app or webhook for the job, not Kōan's own app. To find the bot
+ID, have the job post once and read `bot_id` on the message (for example with
+`conversations.history`). The ✅ reaction described above lands on the job's
+message, so the job can confirm with `reactions.get` (scope `reactions:read`)
+that Kōan queued it.
+
+The mission runs with the normal mission tools (`tools.mission`), and the
+`/mission` path does not run the prompt guard. Build the text from values the
+job computes (counts, IDs, timestamps), not from raw strings taken from the
+traffic it watches (user agents, paths), which an attacker controls.
+
 ## Thinking status
 
 When you @mention Kōan, it shows a live status in the thread while it works,

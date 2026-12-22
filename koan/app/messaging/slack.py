@@ -7,6 +7,10 @@ Environment variables:
     KOAN_SLACK_BOT_TOKEN    — Bot User OAuth Token (xoxb-...)
     KOAN_SLACK_APP_TOKEN    — App-Level Token for Socket Mode (xapp-...)
     KOAN_SLACK_CHANNEL_ID   — Channel ID to operate in (C...)
+    KOAN_SLACK_TRUSTED_BOT_IDS — Optional, comma-separated bot IDs (B...)
+                              allowed to queue missions with ``/mission``
+                              (e.g. an alerting webhook). Every other bot
+                              message is ignored.
 """
 
 import itertools
@@ -27,6 +31,11 @@ from app.messaging.markdown_layout import lay_out_markdown, split_markdown
 # Rate limit: Slack allows ~1 msg/sec for chat.postMessage
 SLACK_RATE_LIMIT_SECONDS = 1.0
 MAX_MESSAGE_SIZE = DEFAULT_MAX_MESSAGE_SIZE
+
+# The only command a trusted bot may send. ``!mission`` is the bang form the
+# bridge already normalizes to ``/mission``; ``/missions`` and the like do not
+# match.
+_TRUSTED_BOT_COMMAND_RE = re.compile(r"[/!]mission(?:\s|$)")
 
 # Bounded memory for threading/dedup state. These cap unbounded growth on a
 # long-running bridge; oldest entries are evicted FIFO.
@@ -69,6 +78,10 @@ class SlackProvider(MessagingProvider):
         self._web_client = None
         self._socket_client = None
         self._bot_user_id: str = ""
+        # Our own bot ID (B...), never trusted even if listed below.
+        self._bot_id: str = ""
+        # Bots allowed to queue missions (KOAN_SLACK_TRUSTED_BOT_IDS).
+        self._trusted_bot_ids: frozenset = frozenset()
 
         # Thread-safe message buffer for poll_updates()
         self._message_queue: queue.Queue = queue.Queue()
@@ -106,6 +119,11 @@ class SlackProvider(MessagingProvider):
         self._bot_token = os.environ.get("KOAN_SLACK_BOT_TOKEN", "")
         self._app_token = os.environ.get("KOAN_SLACK_APP_TOKEN", "")
         self._channel_id = os.environ.get("KOAN_SLACK_CHANNEL_ID", "")
+        self._trusted_bot_ids = frozenset(
+            b.strip()
+            for b in os.environ.get("KOAN_SLACK_TRUSTED_BOT_IDS", "").split(",")
+            if b.strip()
+        )
 
         if not self._bot_token:
             print("[slack] KOAN_SLACK_BOT_TOKEN not set.", file=sys.stderr)
@@ -132,6 +150,7 @@ class SlackProvider(MessagingProvider):
         try:
             auth = self._web_client.auth_test()
             self._bot_user_id = auth.get("user_id", "")
+            self._bot_id = auth.get("bot_id", "") or ""
         except Exception as e:
             print(f"[slack] Auth test failed: {e}", file=sys.stderr)
             return False
@@ -439,13 +458,40 @@ class SlackProvider(MessagingProvider):
         if event.get("channel", "") != self._channel_id:
             return False
 
-        # Skip bot messages, subtypes (edits, joins, etc.), and our own messages
-        if event.get("bot_id") or event.get("subtype"):
-            return False
+        # Never act on our own messages.
         if self._bot_user_id and event.get("user", "") == self._bot_user_id:
             return False
 
+        # Skip bot messages and subtypes (edits, joins, etc.), except a
+        # ``/mission`` command from a trusted bot.
+        if event.get("bot_id") or event.get("subtype"):
+            if not self._is_trusted_bot_mission(event):
+                return False
+            print(f"[slack] accepting /mission from trusted bot {event.get('bot_id')}",
+                  file=sys.stderr)
+
         return self._is_addressed_to_bot(event)
+
+    def _is_trusted_bot_mission(self, event: dict) -> bool:
+        """True for a ``/mission`` command posted by a bot in KOAN_SLACK_TRUSTED_BOT_IDS.
+
+        Lets an external alerting job (a webhook or another app) queue a
+        mission — ``/mission --now ...`` puts it at the top of the queue —
+        without opening anything else to bots: chat, other commands, edits and
+        our own messages stay ignored. Plain app posts carry no subtype;
+        incoming-webhook posts carry ``bot_message``.
+        """
+        bot_id = event.get("bot_id", "")
+        if not bot_id or bot_id not in self._trusted_bot_ids:
+            return False
+        if self._bot_id and bot_id == self._bot_id:
+            return False
+        if event.get("subtype") not in (None, "", "bot_message"):
+            return False
+        text = event.get("text", "") or ""
+        if self._bot_user_id:
+            text = re.sub(rf"<@{re.escape(self._bot_user_id)}>\s*", "", text)
+        return bool(_TRUSTED_BOT_COMMAND_RE.match(text.lstrip()))
 
     def _is_addressed_to_bot(self, event: dict) -> bool:
         """Return True for app_mentions, direct @mentions, commands, or engaged threads.
@@ -564,7 +610,8 @@ class SlackProvider(MessagingProvider):
                 "message_id": token,
                 # Chat history is scoped per thread and labelled by sender.
                 "conversation": thread_ts,
-                "from": {"id": event.get("user", "")},
+                # Webhook posts have no user: label them by bot ID.
+                "from": {"id": event.get("user", "") or event.get("bot_id", "")},
             }
         }
         update = Update(

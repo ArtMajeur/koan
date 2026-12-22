@@ -31,6 +31,14 @@ class TestConfigure:
         p = SlackProvider()
         assert p.configure() is False
 
+    def test_trusted_bot_ids_parsed(self, monkeypatch):
+        monkeypatch.setenv("KOAN_SLACK_TRUSTED_BOT_IDS", " BDET, ,BOPS ")
+        monkeypatch.delenv("KOAN_SLACK_BOT_TOKEN", raising=False)
+        from app.messaging.slack import SlackProvider
+        p = SlackProvider()
+        p.configure()  # fails on the missing bot token, after reading the env
+        assert p._trusted_bot_ids == frozenset({"BDET", "BOPS"})
+
     def test_missing_slack_sdk(self, monkeypatch):
         monkeypatch.setenv("KOAN_SLACK_BOT_TOKEN", "xoxb-test")
         monkeypatch.setenv("KOAN_SLACK_APP_TOKEN", "xapp-test")
@@ -376,6 +384,78 @@ class TestHandleSocketEvent:
     def test_ignores_subtypes(self, provider):
         req = self._make_request("message", "C123", "<@U999> edited",
                                  subtype="message_changed")
+        provider._handle_socket_event(MagicMock(), req)
+        assert provider._message_queue.empty()
+
+    # -- trusted bots (KOAN_SLACK_TRUSTED_BOT_IDS) --------------------------
+
+    def _trust(self, provider, *bot_ids, own_bot_id="B999"):
+        provider._trusted_bot_ids = frozenset(bot_ids)
+        provider._bot_id = own_bot_id
+
+    def test_trusted_bot_mission_accepted(self, provider):
+        self._trust(provider, "BDET")
+        req = self._make_request("message", "C123", "/mission --now bot wave on web2",
+                                 bot_id="BDET", user="UDET")
+        provider._handle_socket_event(MagicMock(), req)
+        assert provider._message_queue.qsize() == 1
+        assert provider._message_queue.get_nowait().message.text == \
+            "/mission --now bot wave on web2"
+
+    def test_trusted_webhook_mission_accepted(self, provider):
+        """Incoming-webhook posts have subtype bot_message and no user."""
+        self._trust(provider, "BDET")
+        req = self._make_request("message", "C123", "/mission --now bot wave",
+                                 bot_id="BDET", subtype="bot_message", user=None)
+        provider._handle_socket_event(MagicMock(), req)
+        assert provider._message_queue.qsize() == 1
+        update = provider._message_queue.get_nowait()
+        assert update.raw_data["message"]["from"]["id"] == "BDET"
+
+    def test_trusted_bot_bang_mission_normalized(self, provider):
+        self._trust(provider, "BDET")
+        req = self._make_request("message", "C123", "!mission --now bot wave",
+                                 bot_id="BDET")
+        provider._handle_socket_event(MagicMock(), req)
+        assert provider._message_queue.get_nowait().message.text == "/mission --now bot wave"
+
+    @pytest.mark.parametrize("text", [
+        "/status",
+        "/missions",
+        "/mission_list",
+        "hello, any news?",
+        "<@U999> please run /mission --now later",
+    ])
+    def test_trusted_bot_only_mission_command(self, provider, text):
+        self._trust(provider, "BDET")
+        req = self._make_request("message", "C123", text, bot_id="BDET")
+        provider._handle_socket_event(MagicMock(), req)
+        assert provider._message_queue.empty()
+
+    def test_untrusted_bot_mission_ignored(self, provider):
+        self._trust(provider, "BDET")
+        req = self._make_request("message", "C123", "/mission --now hi", bot_id="BOTHER")
+        provider._handle_socket_event(MagicMock(), req)
+        assert provider._message_queue.empty()
+
+    def test_trusted_bot_edit_ignored(self, provider):
+        self._trust(provider, "BDET")
+        req = self._make_request("message", "C123", "/mission --now hi",
+                                 bot_id="BDET", subtype="message_changed")
+        provider._handle_socket_event(MagicMock(), req)
+        assert provider._message_queue.empty()
+
+    def test_own_bot_never_trusted(self, provider):
+        """Listing our own bot ID must not make Kōan act on its own posts."""
+        self._trust(provider, "B999", own_bot_id="B999")
+        for user in ("U999", None):
+            req = self._make_request("message", "C123", "/mission --now loop",
+                                     bot_id="B999", user=user, ts=f"1.{user}")
+            provider._handle_socket_event(MagicMock(), req)
+        assert provider._message_queue.empty()
+
+    def test_no_trusted_bots_by_default(self, provider):
+        req = self._make_request("message", "C123", "/mission --now hi", bot_id="BDET")
         provider._handle_socket_event(MagicMock(), req)
         assert provider._message_queue.empty()
 
