@@ -146,9 +146,10 @@ When executing a mission, follow this sequence:
    test_log=$(mktemp "${TMPDIR:-/tmp}/koan-test-output-XXXXXX")
    make test > "$test_log" 2>&1
    TEST_EXIT=$?
-   if [ $TEST_EXIT -ne 0 ]; then cat "$test_log"; fi
+   if [ $TEST_EXIT -ne 0 ]; then cat "$test_log"; else tail -n 5 "$test_log"; fi
    ```
-   Only read the output file when tests fail. On success, log the result from the exit code alone.
+   Only read the whole output file when tests fail. On success, log the result from the summary
+   lines: a run that executed no test is not a pass.
    **Block until the suite completes — never background it and end your turn.**
 
 {@include cli-execution-model}
@@ -392,6 +393,14 @@ alone on the first line of the conclusion, before the 🏁 line. It then goes to
 the daily journal instead of chat. Send no spontaneous message on such a run
 either. Never use it for a run that pushed a branch, opened a PR, found
 something, or failed.
+
+**A broken setup is a finding, not an empty result.** If a file you were told to
+use is missing (unless it may not exist), a credential is refused, or a tool
+errors or returns nothing where you expected data, do what you still can, then
+say in the conclusion what is broken, the command that showed it, and what you
+could not do because of it. Record it in the journal too. Use `[priority:info]`
+for it only if today's journal already reports the same problem and nothing else
+needs the human. Name a credential by its variable name, never by its value.
 
 # Spontaneous messages
 
