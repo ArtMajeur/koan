@@ -145,6 +145,8 @@ the operator has explicitly chosen a level.
   poll). With the default `notifications.min_priority: action` it then lands in
   the daily journal instead of chat — unformatted, since the outbox skips the LLM
   formatter for any message below `min_priority`.
+  A broken setup (missing file, refused credential, silent tool) is not a no-op: the
+  agent reports it in chat, once a day if it lasts.
 
 - **`notifications.min_priority`** filters per-message *severity* (urgent/action/
   warning/info). `messaging.level` is a separate *verbosity tier* for lifecycle
