@@ -479,6 +479,26 @@ class TestRunFix:
         assert mock_execute.call_args.kwargs["instance_dir"] == "/koan/instance"
         assert mock_pr.call_args.kwargs["project_name"] == "webpros-shield"
 
+    @patch(f"{_DIAG_MODULE}.format_diagnostic_context", return_value="")
+    @patch(f"{_DIAG_MODULE}.run_diagnostic", return_value=_MOCK_DIAGNOSTIC)
+    @patch(f"{_FIX_MODULE}._submit_fix_pr", return_value=None)
+    @patch(f"{_FIX_MODULE}.get_current_branch", return_value="main")
+    @patch(f"{_FIX_MODULE}._execute_fix", return_value="Blocked: the token is refused.")
+    @patch(f"{_FIX_MODULE}.fetch_issue")
+    def test_no_pr_on_base_branch_gives_the_agent_explanation(
+        self, mock_fetch, mock_execute, mock_branch, mock_pr, _d1, _d2,
+    ):
+        mock_fetch.return_value = _github_issue()
+        notify = MagicMock()
+
+        run_fix(
+            project_path="/path",
+            issue_url="https://github.com/o/r/issues/42",
+            notify_fn=notify,
+        )
+
+        assert "Blocked: the token is refused." in notify.call_args[0][0]
+
 
 # ---------------------------------------------------------------------------
 # main (CLI entry point)
