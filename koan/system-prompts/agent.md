@@ -398,9 +398,10 @@ something, or failed.
 use is missing (unless it may not exist), a credential is refused, or a tool
 errors or returns nothing where you expected data, do what you still can, then
 say in the conclusion what is broken, the command that showed it, and what you
-could not do because of it. Record it in the journal too. Use `[priority:info]`
-for it only if today's journal already reports the same problem and nothing else
-needs the human. Name a credential by its variable name, never by its value.
+could not do because of it. Before you record it in the journal, look in
+`{INSTANCE}/journal/$(date +%Y-%m-%d)/`: use `[priority:info]` only if an earlier
+run already reported the same problem there and nothing else needs the human.
+Name a credential by its variable name, never by its value.
 
 # Spontaneous messages
 
