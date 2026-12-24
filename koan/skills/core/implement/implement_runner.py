@@ -249,6 +249,7 @@ def run_implement(
 
     landed_branch = _work_landed() if output else None
     if not output or not landed_branch:
+        first_output = output
         logger.info(
             "[implement] First pass produced no committed changes — running escalated retry"
         )
@@ -272,11 +273,16 @@ def run_implement(
 
         landed_branch = _work_landed() if output else None
         if not output or not landed_branch:
-            msg = (
-                f"⚠️ /implement could not auto-implement issue {label}{context_label} "
-                "after two passes. The plan may need a human review before retrying."
+            from app.messaging_level import agent_last_words, report_outcome
+            report_outcome(
+                "implement", False, project=project_name, project_path=project_path,
+                url=issue_url, send_fn=notify_fn,
+                reason=(
+                    f"could not auto-implement issue {label}{context_label} after two "
+                    "passes. The plan may need a human review before retrying."
+                ),
+                detail=agent_last_words(output or first_output),
             )
-            notify_fn(msg)
             return False, (
                 f"No committed changes after two passes for {label}{context_label}."
             )

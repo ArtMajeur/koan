@@ -204,6 +204,17 @@ def _loop_owns_outcome() -> bool:
     return os.environ.get("KOAN_SUPPRESS_RUNNER_OUTCOME") == "1"
 
 
+def agent_last_words(output: str, limit: int = 600) -> str:
+    """End of the agent's output, to say in chat why a run opened no PR."""
+    # Redact before cutting: half a token no longer matches the secret patterns.
+    text = _redact((output or "").strip())
+    if not text:
+        return ""
+    if len(text) > limit:
+        text = "…" + text[-limit:]
+    return f"Agent's last words:\n{text}"
+
+
 def report_outcome(
     skill: str,
     ok: bool,

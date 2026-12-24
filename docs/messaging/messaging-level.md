@@ -112,6 +112,10 @@ Skill runners (`/review`, `/rebase`, `/recreate`, `/squash`, `/checkup`, `/plan`
   | `/debug` | `🔬 Debugged <url>` | `🔬 Debug failed: <url>` |
   | `/speckit` | `📐 Specified <url>` | `📐 Speckit failed: <url>` |
 
+  `/implement` with no commit on a feature branch, and `/fix` ending on the base
+  branch, are failures: the end of the agent's output (600 characters) follows the
+  reason.
+
   Other missions get `✅ [project] Done: <title>` / `❌ [project] Failed: <title>`.
 
   These skills' runners end with `messaging_level.report_outcome()`. Dispatched
