@@ -283,3 +283,18 @@ def test_notice_skipped_when_explicitly_configured(tmp_path, monkeypatch):
     monkeypatch.setattr(startup_manager, "_notify_raw", lambda inst, msg: sent.append(msg))
     startup_manager.maybe_send_messaging_level_notice("inst")
     assert sent == []
+
+
+def test_agent_last_words_keeps_the_end():
+    words = ml.agent_last_words("start " + "x" * 600)
+    assert words == "Agent's last words:\n…" + "x" * 600
+
+
+def test_agent_last_words_redacts_a_secret_the_cut_would_split():
+    token = "ghp_" + "a" * 36
+    words = ml.agent_last_words(f"{token} " + "x" * 580)
+    assert "aaaa" not in words
+
+
+def test_agent_last_words_is_empty_without_output():
+    assert ml.agent_last_words("") == ""

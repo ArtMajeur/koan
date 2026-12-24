@@ -305,19 +305,19 @@ def run_fix(
             f"\nBranch: {branch}"
         )
     else:
-        from app.messaging_level import agent_last_words
-        _report_fix(
-            project_name, project_path, notify_fn,
-            detail=(
-                f"{issue_note}\n⚠️ No PR created: the run ended on the base branch "
-                f"`{branch}`. Either nothing was committed, or the commits are there "
+        from app.messaging_level import agent_last_words, report_outcome
+        report_outcome(
+            "fix", False, project=project_name, project_path=project_path,
+            url=issue_url, send_fn=notify_fn,
+            reason=(
+                f"no PR created, the run ended on the base branch `{branch}`. "
+                "Either nothing was committed, or the commits are there "
                 "and must be moved onto a feature branch before pushing."
-                f"\n{agent_last_words(output)}"
             ),
+            detail=agent_last_words(output),
         )
-        summary = (
-            f"Fix complete for {label}{context_label}"
-            f" (on base branch {branch}, no PR)"
+        return False, (
+            f"No PR for {label}{context_label}: the run ended on base branch {branch}."
         )
 
     return True, summary

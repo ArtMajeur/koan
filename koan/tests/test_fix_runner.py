@@ -491,13 +491,16 @@ class TestRunFix:
         mock_fetch.return_value = _github_issue()
         notify = MagicMock()
 
-        run_fix(
+        success, _ = run_fix(
             project_path="/path",
             issue_url="https://github.com/o/r/issues/42",
             notify_fn=notify,
         )
 
-        assert "Blocked: the token is refused." in notify.call_args[0][0]
+        assert success is False
+        message = notify.call_args[0][0]
+        assert message.startswith("❌")
+        assert "Blocked: the token is refused." in message
 
 
 # ---------------------------------------------------------------------------
