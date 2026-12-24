@@ -69,6 +69,17 @@ def _refresh_usage(usage_state: Path, usage_md: Path, count: int):
         _log_iteration("error", f"Usage refresh error: {e}")
 
 
+def _runs_this_session(usage_state: Path, count: int) -> int:
+    """Return how many runs produced the current session usage.
+
+    *count* restarts at 0 with the process (deploy, memory restart) while the
+    session usage survives in usage_state.json. Dividing one by the other then
+    charges the whole session to the first run, and Kōan pauses too early.
+    """
+    from app.usage_estimator import _load_state
+    return max(count, _load_state(usage_state).get("runs", 0))
+
+
 _MODE_DOWNGRADE = {
     "deep": "implement",
     "implement": "review",
@@ -1448,7 +1459,8 @@ def plan_iteration(
         _maybe_warn_burn_rate(instance, usage_state)
 
     # Step 2: Get usage decision (mode, available%, reason, project idx)
-    decision = _get_usage_decision(usage_md, count, projects_str, budget_mode=_budget_mode)
+    runs = _runs_this_session(usage_state, count)
+    decision = _get_usage_decision(usage_md, runs, projects_str, budget_mode=_budget_mode)
     autonomous_mode = decision["mode"]
     available_pct = decision["available_pct"]
     decision_reason = decision["reason"]

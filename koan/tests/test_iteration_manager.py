@@ -905,6 +905,33 @@ class TestPlanIteration:
     @patch("app.iteration_manager._check_focus", return_value=None)
     @patch("app.iteration_manager._check_schedule", return_value=None)
     @patch("random.randint", return_value=99)  # No contemplation
+    def test_restart_does_not_charge_the_session_to_one_run(
+        self, mock_rand, mock_schedule, mock_focus, mock_refresh, mock_pick,
+        instance_dir, koan_root, usage_state,
+    ):
+        """After a restart, count is 1 but 12 runs produced the session's 68%."""
+        usage_md = instance_dir / "usage.md"
+        usage_md.write_text("Session (5hr) : 68% (reset in 59m)\nWeekly (7 day) : 40% (Resets in 4d)\n")
+        usage_state.write_text(json.dumps({"runs": 12}))
+
+        result = plan_iteration(
+            instance_dir=str(instance_dir),
+            koan_root=str(koan_root),
+            run_num=2,
+            count=1,
+            projects=PROJECTS_LIST,
+            last_project="koan",
+            usage_state_path=str(usage_state),
+        )
+
+        assert result["autonomous_mode"] == "review"
+        assert result["action"] != "wait_pause"
+
+    @patch("app.pick_mission.pick_mission", return_value="")
+    @patch("app.usage_estimator.cmd_refresh")
+    @patch("app.iteration_manager._check_focus", return_value=None)
+    @patch("app.iteration_manager._check_schedule", return_value=None)
+    @patch("random.randint", return_value=99)  # No contemplation
     def test_autonomous_mode(self, mock_rand, mock_schedule, mock_focus, mock_refresh, mock_pick,
                              instance_dir, koan_root, usage_state):
         usage_md = instance_dir / "usage.md"
