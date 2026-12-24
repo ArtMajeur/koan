@@ -311,8 +311,8 @@ def run_fix(
             url=issue_url, send_fn=notify_fn,
             reason=(
                 f"no PR created, the run ended on the base branch `{branch}`. "
-                "Either nothing was committed, or the commits are there "
-                "and must be moved onto a feature branch before pushing."
+                "Either nothing was committed, or the commits are on that branch "
+                "or on a feature branch the run left: check before retrying."
             ),
             detail=agent_last_words(output),
         )
