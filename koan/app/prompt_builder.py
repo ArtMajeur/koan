@@ -300,7 +300,7 @@ def _get_focus_section(instance: str) -> str:
     return load_prompt("focus-mode", REMAINING=remaining)
 
 
-def _get_submit_pr_section(project_path: str, project_name: str = "") -> str:
+def _get_submit_pr_section(project_path: str, project_name: str) -> str:
     """Return the submit-pull-request section (always included)."""
     from app.prompts import load_prompt
 
