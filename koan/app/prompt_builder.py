@@ -300,7 +300,7 @@ def _get_focus_section(instance: str) -> str:
     return load_prompt("focus-mode", REMAINING=remaining)
 
 
-def _get_submit_pr_section(project_path: str, project_name: str = "") -> str:
+def _get_submit_pr_section(project_path: str, project_name: str) -> str:
     """Return the submit-pull-request section (always included)."""
     from app.prompts import load_prompt
 
@@ -1061,7 +1061,7 @@ def build_agent_prompt_parts(
 
     # Tier 1: Always stable — identical for every mission on this project.
     sys_parts.append(_get_merge_policy(project_name))
-    sys_parts.append(_get_submit_pr_section(project_path))
+    sys_parts.append(_get_submit_pr_section(project_path, project_name))
 
     # Surface the project's CLAUDE.md for `make logs` (detection-only; the CLI
     # auto-loads it via cwd — koan never injects it). Recorded before KOAN.md so

@@ -1686,6 +1686,13 @@ class TestBuildAgentPromptParts:
         assert "Merge Policy" in sys_prompt
         assert "Submit PR" in sys_prompt
 
+    def test_submit_pr_section_gets_project_name(self, prompt_env):
+        """Without the name, `issue_cli create` can't find the project's tracker."""
+        self._build(prompt_env)
+        self.mocks["app.prompt_builder._get_submit_pr_section"].assert_called_once_with(
+            prompt_env["project_path"], "testproj"
+        )
+
     def test_user_prompt_contains_template(self, prompt_env):
         """User prompt contains the agent template."""
         _, user_prompt = self._build(prompt_env)

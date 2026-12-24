@@ -1941,6 +1941,7 @@ class TestRunImplementWithPR:
             assert not ok
             all_notified = " ".join(c.args[0] for c in notify.call_args_list)
             assert "BLOCKED" not in all_notified
+            assert "Agent's last words:\nDone" in all_notified
 
     def test_pr_submission_exception_does_not_fail_mission(self):
         notify = MagicMock()

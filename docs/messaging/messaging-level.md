@@ -112,6 +112,10 @@ Skill runners (`/review`, `/rebase`, `/recreate`, `/squash`, `/checkup`, `/plan`
   | `/debug` | `🔬 Debugged <url>` | `🔬 Debug failed: <url>` |
   | `/speckit` | `📐 Specified <url>` | `📐 Speckit failed: <url>` |
 
+  `/implement` with no commit on a feature branch, and `/fix` ending on the base
+  branch, are failures: the end of the agent's output (600 characters) follows the
+  reason.
+
   Other missions get `✅ [project] Done: <title>` / `❌ [project] Failed: <title>`.
 
   These skills' runners end with `messaging_level.report_outcome()`. Dispatched
@@ -145,6 +149,10 @@ the operator has explicitly chosen a level.
   poll). With the default `notifications.min_priority: action` it then lands in
   the daily journal instead of chat — unformatted, since the outbox skips the LLM
   formatter for any message below `min_priority`.
+  A broken setup (missing file, refused credential, silent tool) is not a no-op: the
+  prompt asks the agent to report it in chat, and to stay quiet if an earlier run of
+  the day already did. `/fix`, `/implement` and contemplative runs do not get this
+  instruction.
 
 - **`notifications.min_priority`** filters per-message *severity* (urgent/action/
   warning/info). `messaging.level` is a separate *verbosity tier* for lifecycle
