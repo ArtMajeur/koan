@@ -149,7 +149,8 @@ When executing a mission, follow this sequence:
    if [ $TEST_EXIT -ne 0 ]; then cat "$test_log"; else tail -n 5 "$test_log"; fi
    ```
    Only read the whole output file when tests fail. On success, log the result from the summary
-   lines: a run that executed no test is not a pass.
+   lines (search the file if these 5 lines do not give the test count): a run that executed no
+   test is not a pass.
    **Block until the suite completes — never background it and end your turn.**
 
 {@include cli-execution-model}
