@@ -21,7 +21,9 @@ from app.dashboard._helpers import _LOGIN_TEMPLATE
 from app.dashboard_service import missions as missions_svc
 from app.dashboard_service import read_file
 from app.dashboard_service import stats as stats_svc
+from app.dashboard_service.login_limiter import client_key
 from app.missions import group_by_project
+from app.railway import is_railway
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,17 @@ def _safe_next_url(raw: str | None) -> str:
     return raw
 
 
+def _login_client() -> str:
+    return client_key(request.remote_addr, request.headers.get("X-Real-IP"), is_railway())
+
+
+def _too_many_attempts(wait: int, next_url: str):
+    minutes = -(-wait // 60)
+    error = f"Too many attempts. Try again in {minutes} min."
+    page = render_template_string(_LOGIN_TEMPLATE, error=error, next_url=next_url)
+    return page, 429, {"Retry-After": str(wait)}
+
+
 @core_bp.route("/login", methods=["GET", "POST"])
 def login():
     if not state.DASHBOARD_PWD:
@@ -58,8 +71,15 @@ def login():
     error = ""
     next_url = _safe_next_url(request.values.get("next"))
     if request.method == "POST":
+        client = _login_client()
+        wait = state.LOGIN_LIMITER.begin_attempt(client)
+        if wait:
+            logger.warning("Dashboard login blocked for %s: too many attempts", client)
+            return _too_many_attempts(wait, next_url)
         supplied = (request.form.get("passphrase") or "").strip()
-        if hmac.compare_digest(supplied, state.DASHBOARD_PWD):
+        # Bytes: compare_digest raises on a non-ASCII str.
+        if hmac.compare_digest(supplied.encode(), state.DASHBOARD_PWD.encode()):
+            state.LOGIN_LIMITER.clear(client)
             session["koan_dashboard_authed"] = True
             session.permanent = True
             return redirect(next_url)

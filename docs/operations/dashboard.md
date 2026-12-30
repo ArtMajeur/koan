@@ -4,7 +4,7 @@ title: "Web Dashboard"
 description: "Documents the local Flask web dashboard's architecture, blueprints, pages, passphrase gate, and design-system integration."
 tags: [operations]
 created: 2026-05-31
-updated: 2026-07-17
+updated: 2026-12-30
 ---
 
 # Web Dashboard
@@ -67,11 +67,23 @@ By default the dashboard is unauthenticated and meant for local-only use
 (`127.0.0.1`). Setting `KOAN_DASHBOARD_PWD` turns on a passphrase gate: every
 request must carry an authenticated session, unauthenticated HTML requests are
 redirected to a `/login` page, and `/api/*` routes return `401`. Entering the
-passphrase unlocks a cookie-based session (HttpOnly, SameSite=Lax) whose secret
-is derived from the passphrase, so sessions survive restarts. Use this whenever
+passphrase unlocks a cookie-based session (HttpOnly, SameSite=Lax). Use this whenever
 the dashboard is exposed beyond loopback. On Railway (`KOAN_DEPLOY=railway`) the
 dashboard starts automatically on `0.0.0.0:5000` and **requires** the passphrase
 — it refuses to start without one. See [Railway setup](../setup/railway.md).
+
+**Session key.** Cookies are signed with a random key, created on first start in
+`instance/.dashboard/session-key` (mode `0600`, never committed with the instance).
+Sessions survive restarts as long as `instance/` does. To sign everybody out, change
+the passphrase, or delete the file, then restart the dashboard. If the file cannot be
+written, the dashboard logs a warning and uses a key that lasts until the next restart.
+
+**Login limit.** After 5 failed logins in 15 minutes, a client gets `429` with a
+`Retry-After` header, even with the right passphrase. Open sessions are not affected.
+Clients are told apart by IP address (by /64 for IPv6). On Railway the address comes
+from `X-Real-IP`, which Railway's edge overwrites. Everywhere else it is the address of
+the connection, so behind your own reverse proxy all clients share one limit. The count
+is kept in memory: restarting the dashboard clears it.
 
 ## Pages
 

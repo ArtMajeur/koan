@@ -9,6 +9,8 @@ Submodules:
     plans    — plan-issue fetching and progress parsing
     progress — pending.md header + [cli] timeline for /progress
     stats    — forecast, skill metrics, agent-state readers
+    login_limiter — per-client limit on failed logins
+    session_key   — signing key for session cookies
 """
 from pathlib import Path
 

@@ -8,6 +8,8 @@ import os
 import re
 from pathlib import Path
 
+from app.dashboard_service.login_limiter import LoginLimiter
+
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
@@ -47,6 +49,8 @@ _AGENT_SKILLS_CACHE_TTL = 30  # seconds
 _plans_cache: dict = {}
 # {"ts": float, "data": dict}
 _agent_skills_cache: dict = {}
+# Failed logins per client; a restart resets it
+LOGIN_LIMITER = LoginLimiter()
 
 # ---------------------------------------------------------------------------
 # Shared regexes

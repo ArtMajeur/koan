@@ -4,13 +4,13 @@ All functions read patchable settings from :mod:`app.dashboard.state` at request
 time so tests can patch them on a single, stable target.
 """
 import contextlib
-import hashlib
 import os
 from pathlib import Path
 
 from flask import jsonify, redirect, request, session, url_for
 
 from app.dashboard import state
+from app.dashboard_service.session_key import session_key
 from app.utils import PROJECT_TAG_FULL_RE
 
 _LOGIN_TEMPLATE = """<!doctype html>
@@ -89,12 +89,10 @@ def linkify_filter(text: str) -> str:
 
 
 def configure_security(app) -> None:
-    """Derive the session secret from the passphrase and harden cookies."""
+    """Set the session signing key and harden cookies."""
     if state.DASHBOARD_PWD:
-        # Derive a stable secret so sessions survive restarts.
-        app.secret_key = hashlib.sha256(
-            ("koan-dashboard-session:" + state.DASHBOARD_PWD).encode()
-        ).digest()
+        # Stored in the instance, so sessions survive restarts.
+        app.secret_key = session_key(state.INSTANCE_DIR, state.DASHBOARD_PWD)
     else:
         # No passphrase: random per-process key (sessions are unused).
         app.secret_key = os.urandom(32)

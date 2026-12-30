@@ -4,7 +4,7 @@ title: "Deploy Kōan on Railway"
 description: "Details deploying Koan as a single hosted container on Railway via `KOAN_DEPLOY=railway`, covering required service variables, the GitHub token bot-identity caveat, dashboard passphrase gating, and re-deploy behavior."
 tags: [setup]
 created: 2026-06-24
-updated: 2026-07-08
+updated: 2026-12-30
 ---
 
 # Deploy Kōan on Railway
@@ -84,8 +84,9 @@ Because the Railway dashboard binds to a public host, it is **gated by a single
 shared passphrase**. Set `KOAN_DASHBOARD_PWD` to any secret string; the first
 visit shows a login page, and entering the passphrase unlocks a browser session
 (cookie-based, HttpOnly, SameSite=Lax). API routes return `401` until
-authenticated. The session secret is derived from the passphrase, so sessions
-survive re-deploys.
+authenticated. The session key is random and stored on the instance volume, so
+sessions survive re-deploys. Failed logins are limited per client: see
+[Passphrase gate](../operations/dashboard.md#passphrase-gate).
 
 If `KOAN_DASHBOARD_PWD` is **unset on Railway, the dashboard refuses to start**
 (it would otherwise be world-open). Set the passphrase to enable it. When

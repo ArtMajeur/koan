@@ -19,10 +19,10 @@ def main() -> None:
                         help="Enable Flask debug mode (NOT recommended)")
     args = parser.parse_args()
 
-    if args.host not in ("127.0.0.1", "localhost", "::1"):
+    if args.host not in ("127.0.0.1", "localhost", "::1") and not state.DASHBOARD_PWD:
         print(
             f"[dashboard] WARNING: Binding to {args.host} exposes the dashboard "
-            f"to the network. No authentication or rate limiting is configured.",
+            f"to the network. Set KOAN_DASHBOARD_PWD to require a passphrase.",
             file=sys.stderr,
         )
 
